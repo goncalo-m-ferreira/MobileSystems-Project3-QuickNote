@@ -118,7 +118,7 @@
                 android:paddingVertical="10dp"
                 android:textColor="@color/quicknote_text_secondary"
                 android:textSize="15sp"
-                tools:text="utilizador@exemplo.com" />
+                tools:text="user@example.com" />
 
             <!-- Save Button -->
             <com.google.android.material.button.MaterialButton

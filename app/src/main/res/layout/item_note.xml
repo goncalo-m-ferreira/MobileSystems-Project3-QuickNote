@@ -45,7 +45,7 @@
             app:layout_constraintEnd_toStartOf="@id/textViewNoteDate"
             app:layout_constraintStart_toEndOf="@id/imageViewNoteIcon"
             app:layout_constraintTop_toTopOf="parent"
-            tools:text="Título da nota" />
+            tools:text="Note title" />
 
         <!-- Short Date -->
         <TextView
@@ -71,7 +71,7 @@
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="@id/textViewNoteTitle"
             app:layout_constraintTop_toBottomOf="@id/textViewNoteTitle"
-            tools:text="Conteúdo resumido da nota..." />
+            tools:text="Note preview..." />
 
     </androidx.constraintlayout.widget.ConstraintLayout>
 
