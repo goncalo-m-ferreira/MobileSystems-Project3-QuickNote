@@ -34,7 +34,28 @@ async function initDb() {
   console.log('Database schema initialized (users and notes tables ready).');
 }
 
+async function withTransaction(work) {
+  const client = await pool.connect();
+  let rollbackError;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL READ COMMITTED');
+    const result = await work(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (error) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (errorDuringRollback) {
+      rollbackError = errorDuringRollback;
+    }
+    throw error;
+  } finally {
+    client.release(rollbackError);
+  }
+}
+
 module.exports = {
   query: (text, params) => pool.query(text, params),
-  initDb
+  initDb,
+  withTransaction
 };
