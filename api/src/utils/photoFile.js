@@ -48,18 +48,22 @@ function isWebp(photo) {
       photo.toString('latin1', 8, 12) !== 'WEBP' ||
       photo.readUInt32LE(4) !== photo.length - 8) return false;
 
+  return hasWebpFrame(photo, 12, photo.length, true);
+}
+
+function hasWebpFrame(photo, start, end, isContainer) {
   let hasFrame = false;
   let isExtended = false;
-  for (let offset = 12; offset < photo.length;) {
-    if (offset + 8 > photo.length) return false;
+  for (let offset = start; offset < end;) {
+    if (offset + 8 > end) return false;
     const type = photo.toString('latin1', offset, offset + 4);
     const size = photo.readUInt32LE(offset + 4);
     const data = offset + 8;
     const next = data + size + size % 2;
-    if (next > photo.length) return false;
+    if (next > end) return false;
 
     if (type === 'VP8X') {
-      if (offset !== 12 || size !== 10) return false;
+      if (!isContainer || offset !== start || size !== 10) return false;
       isExtended = true;
     } else if (type === 'VP8 ') {
       if (size <= 10 || photo[data] % 2 !== 0 ||
@@ -68,9 +72,11 @@ function isWebp(photo) {
     } else if (type === 'VP8L') {
       if (size <= 5 || photo[data] !== 0x2f) return false;
       hasFrame = true;
-    } else if (type === 'ANMF' && isExtended && size > 24) {
+    } else if (type === 'ANMF') {
+      // Frame data follows the 16-byte header and must contain its own bitstream chunk.
+      if (!isExtended || !hasWebpFrame(photo, data + 16, data + size, false)) return false;
       hasFrame = true;
-    } else if (offset === 12) {
+    } else if (isContainer && offset === start) {
       return false;
     }
     offset = next;

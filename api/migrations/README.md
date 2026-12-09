@@ -1,6 +1,6 @@
 # QuickNote database migrations
 
-`001_note_photos.sql` expects the existing QuickNote schema, including the two legacy photo columns. Server startup does not run this migration. Apply it separately after the new API endpoints have been reviewed and the cutover has been coordinated.
+`001_note_photos.sql` expects the existing QuickNote schema, including the two legacy photo columns. The API checks for the migration record and attachment columns before listening. Apply the migration manually.
 
 The migration copies one attachment at position zero for every note with photo bytes. It preserves the bytes and the original MIME value, including NULL. The legacy schema has no attachment timestamp. The import uses the note's `updated_at`, then `created_at`, then the migration transaction time. Both legacy columns and all user and note data remain in place.
 
@@ -8,15 +8,32 @@ The unique constraint on `(note_id, sort_order)` also supplies an index for orde
 
 ## API cutover
 
-The backfill copies a snapshot of the legacy photos and requires space for both copies. Before sending traffic to the new API, confirm the legacy schema is present and the migration role can create the new tables and read the legacy photos. The API role needs access to read and write `note_photos`.
+1. Schedule a write outage. Confirm the legacy tables are present and there is space for the legacy and imported copies. The migration role needs to read legacy data and create the new tables. The API role needs to read `schema_migrations` and read and write `note_photos`.
+2. Block writes to the old API, drain in-flight requests, and stop all old API instances and jobs that can write legacy photos. Disable automatic restart or fallback to the old release. Keep them stopped throughout migration and cutover.
+3. Take a current, restorable production backup while writes are paused. Record user and note counts, the count of notes with a legacy photo, and representative records to verify after migration.
+4. Run `001_note_photos.sql` manually with stop-on-error enabled. Verify the migration record, compare user and note counts and samples against the baseline, and run the byte comparison below. Both attachment counts must match the recorded legacy photo count, and `mismatches` must be zero.
+5. Deploy the new API while the old version stays offline. Verify startup and `GET /health`, then smoke-test login, profile and note reads, singular download of a migrated photo, and plural listing. Before reopening writes, confirm all traffic will go to the new version. On a disposable smoke-test note, verify singular upload and deletion, plural upload and deletion, and unauthorized access handling.
+6. If rollback is needed before new writes, keep traffic paused and restore the verified pre-cutover state before re-enabling the old API. After new writes, prefer a fix on the new version. Any rollback to the old version requires a fresh backup and explicit reconciliation of added, replaced, and deleted attachments. The old schema can hold only one photo per note.
 
-1. Pause note and photo mutations handled by the old API, and drain in-flight requests so the backfill sees the final legacy data.
-2. Run `001_note_photos.sql` manually with an SQL client configured to stop on errors. Verify the `001_note_photos` entry in `schema_migrations` and compare the number of legacy photos with the number of imported attachments before reopening writes.
-3. Switch all API instances to the new version before resuming note and photo mutations. Smoke-test plural listing and singular retrieval on an existing attachment. Both APIs now use `note_photos` for all photo operations.
+Run this comparison in the migration session after commit and before reopening writes.
 
-Keep the migration record. Replaying the migration skips the backfill, so it cannot reconcile legacy writes made after the snapshot. Once the new API accepts writes, rolling back to a version that uses the legacy columns requires an explicit data reconciliation plan. A legacy column can represent only one attachment per note.
+```sql
+SELECT
+  (SELECT count(*) FROM notes WHERE photo IS NOT NULL) AS legacy_photos,
+  (SELECT count(*) FROM note_photos) AS imported_photos,
+  count(*) FILTER (
+    WHERE p.id IS NULL
+      OR p.photo IS DISTINCT FROM n.photo
+      OR p.mime_type IS DISTINCT FROM n.photo_mime_type
+  ) AS mismatches
+FROM notes n
+LEFT JOIN note_photos p ON p.note_id = n.id AND p.sort_order = 0
+WHERE n.photo IS NOT NULL;
+```
 
-Upload validation checks the declared MIME type against file signatures and basic container structure. It does not decode image pixels. Migrated bytes remain available even if their format cannot be detected, in which case downloads use `application/octet-stream`.
+Keep the migration record. A rerun skips the backfill and cannot reconcile legacy writes after the snapshot.
+
+Upload validation checks signatures and basic container structure. It does not guarantee complete image decodability. Migrated bytes remain available even if the format cannot be detected, in which case downloads use `application/octet-stream`.
 
 ## Test on disposable PostgreSQL
 
@@ -48,7 +65,7 @@ The test checks legacy row preservation, byte-for-byte import, nullable MIME val
 
 ## Test the photo model and API
 
-Install the API's existing dependencies, then run the following from the repository root. Each suite uses a fresh database in the container. The endpoint suite starts its own Express server on an ephemeral loopback port.
+Install the API's existing dependencies, then run the following from the repository root. Each suite uses a fresh database in the container. The photo endpoint suite mounts the note routes on local Express. The server regression suite launches the actual server entry point from an empty temporary directory.
 
 ```powershell
 $quickNotePg = docker --context desktop-linux run --detach --rm --publish '127.0.0.1::5432' --env POSTGRES_PASSWORD=quicknote_test --env POSTGRES_DB=quicknote_photo_model_test postgres:16
@@ -64,7 +81,9 @@ try {
     $env:QUICKNOTE_TEST_PG_PORT = $Matches[1]
     docker --context desktop-linux exec $quickNotePg createdb -U postgres quicknote_photo_api_test
     if ($LASTEXITCODE -ne 0) { throw 'Could not create API test database' }
-    node --test api/test/notePhotoModel.test.js api/test/notePhotoRoutes.test.js
+    docker --context desktop-linux exec $quickNotePg createdb -U postgres quicknote_server_test
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create server test database' }
+    node --test api/test/notePhotoModel.test.js api/test/notePhotoRoutes.test.js api/test/serverRegression.test.js
     if ($LASTEXITCODE -ne 0) { throw 'Photo integration tests failed' }
 } finally {
     Remove-Item Env:QUICKNOTE_TEST_PG_PORT -ErrorAction SilentlyContinue

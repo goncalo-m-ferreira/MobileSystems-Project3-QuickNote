@@ -19,9 +19,7 @@ const errorHandler = require('../src/middlewares/errorHandler');
 
 const ownerToken = jwt.sign({ userId: 1 }, process.env.JWT_SECRET, { expiresIn: '10m' });
 const otherToken = jwt.sign({ userId: 2 }, process.env.JWT_SECRET, { expiresIn: '10m' });
-const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jP2sAAAAASUVORK5CYII=', 'base64');
-const jpeg = Buffer.from('/9j/4AAQSkZJRgABAQEAYABgAAD/2wBDAAMCAgMCAgMDAwMEAwMEBQgFBQQEBQoHBwYIDAoMDAsKCwsNDhIQDQ4RDgsLEBYQERMUFRUVDA8XGBYUGBIUFRT/2wBDAQMEBAUEBQkFBQkUDQsNFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBT/wAARCAABAAEDASIAAhEBAxEB/8QAHwAAAQUBAQEBAQEAAAAAAAAAAAECAwQFBgcICQoL/8QAtRAAAgEDAwIEAwUFBAQAAAF9AQIDAAQRBRIhMUEGE1FhByJxFDKBkaEII0KxwRVS0fAkM2JyggkKFhcYGRolJicoKSo0NTY3ODk6Q0RFRkdISUpTVFVWV1hZWmNkZWZnaGlqc3R1dnd4eXqDhIWGh4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uHi4+Tl5ufo6erx8vP09fb3+Pn6/8QAHwEAAwEBAQEBAQEBAQAAAAAAAAECAwQFBgcICQoL/8QAtREAAgECBAQDBAcFBAQAAQJ3AAECAxEEBSExBhJBUQdhcRMiMoEIFEKRobHBCSMzUvAVYnLRChYkNOEl8RcYGRomJygpKjU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6goOEhYaHiImKkpOUlZaXmJmaoqOkpaanqKmqsrO0tba3uLm6wsPExcbHyMnK0tPU1dbX2Nna4uPk5ebn6Onq8vP09fb3+Pn6/9oADAMBAAIRAxEAPwD896KKK/1TPhz/2Q==', 'base64');
-const webp = Buffer.from('UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA', 'base64');
+const { png, jpeg, webp } = require('./fixtures/photos');
 const unknownLegacyPhoto = Buffer.from([0, 1, 2]);
 const largePhotoId = '9007199254740993';
 let server;
@@ -156,7 +154,20 @@ test('rejects missing, invalid, unsupported, multiple and oversized uploads', as
   await expectJson(await request('6/photos', { method: 'POST' }), 400);
   const twoFiles = formFor(png, 'image/png');
   twoFiles.append('photo', new Blob([png], { type: 'image/png' }), 'second.png');
+  // A VP8X container with an ANMF header but no frame bitstream.
+  const malformedAnimation = Buffer.alloc(78);
+  malformedAnimation.write('RIFF', 0);
+  malformedAnimation.writeUInt32LE(malformedAnimation.length - 8, 4);
+  malformedAnimation.write('WEBPVP8X', 8);
+  malformedAnimation.writeUInt32LE(10, 16);
+  malformedAnimation[20] = 2;
+  malformedAnimation.write('ANIM', 30);
+  malformedAnimation.writeUInt32LE(6, 34);
+  malformedAnimation.write('ANMF', 44);
+  malformedAnimation.writeUInt32LE(26, 48);
+
   for (const body of [
+    formFor(malformedAnimation, 'image/webp'),
     formFor(png, 'image/png', 'image'),
     formFor(Buffer.alloc(0), 'image/png'),
     formFor(Buffer.from('GIF89a'), 'image/gif'),

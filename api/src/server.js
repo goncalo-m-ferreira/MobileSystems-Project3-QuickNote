@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
-const { initDb } = require('./db');
+const { initDb, requirePhotoSchema } = require('./db');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const noteRoutes = require('./routes/noteRoutes');
@@ -50,10 +50,11 @@ async function startServer() {
       );
     }
 
+    await requirePhotoSchema();
     await initDb();
 
-    app.listen(PORT, () => {
-      console.log(`QuickNote API running on port ${PORT}`);
+    const server = app.listen(PORT, () => {
+      console.log(`QuickNote API running on port ${server.address().port}`);
     });
   } catch (error) {
     console.error('Failed to start server:', error);

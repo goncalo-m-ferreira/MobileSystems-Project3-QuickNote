@@ -34,6 +34,24 @@ async function initDb() {
   console.log('Database schema initialized (users and notes tables ready).');
 }
 
+async function requirePhotoSchema() {
+  const { rows: [schema] } = await pool.query(
+    `SELECT to_regclass('schema_migrations') IS NOT NULL AS has_migrations,
+            to_regclass('note_photos') IS NOT NULL AS has_photos`
+  );
+  if (schema.has_migrations && schema.has_photos) {
+    const { rowCount } = await pool.query(
+      'SELECT 1 FROM schema_migrations WHERE version = $1',
+      ['001_note_photos']
+    );
+    if (rowCount === 1) {
+      await pool.query('SELECT id, note_id, photo, mime_type, sort_order, created_at FROM note_photos LIMIT 0');
+      return;
+    }
+  }
+  throw new Error('Required migration 001_note_photos is missing. Apply it manually before starting the API.');
+}
+
 async function withTransaction(work) {
   const client = await pool.connect();
   let rollbackError;
@@ -57,5 +75,6 @@ async function withTransaction(work) {
 module.exports = {
   query: (text, params) => pool.query(text, params),
   initDb,
+  requirePhotoSchema,
   withTransaction
 };
