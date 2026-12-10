@@ -212,6 +212,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:minHeight="48dp"
+                    android:textColor="@color/quicknote_attachment_action"
                     android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>

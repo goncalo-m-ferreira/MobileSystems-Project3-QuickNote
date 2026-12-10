@@ -3,6 +3,7 @@ package pt.goncalomferreira.quicknote.network
 import okhttp3.MultipartBody
 import okhttp3.RequestBody
 import okhttp3.ResponseBody
+import retrofit2.Call
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
@@ -122,6 +123,14 @@ interface ApiService {
         @Path("id") id: Long,
         @Path("photoId") photoId: String
     ): Response<ResponseBody>
+
+    @Streaming
+    @GET("notes/{id}/photos/{photoId}")
+    fun openNoteAttachment(
+        @Header("Authorization") token: String,
+        @Path("id") id: Long,
+        @Path("photoId") photoId: String
+    ): Call<ResponseBody>
 
     @DELETE("notes/{id}/photos/{photoId}")
     suspend fun deleteNoteAttachment(

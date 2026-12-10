@@ -43,6 +43,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.lifecycle.runtime.ktx)
     implementation(libs.androidx.recyclerview)
+    implementation(libs.androidx.viewpager2)
 
     implementation(libs.retrofit)
     implementation(libs.converter.gson)
