@@ -275,7 +275,7 @@ class NoteEditorViewModelTest {
             assertEquals(24, thumbnail.height)
             assertTrue(closed)
             assertEquals(listOf("thumbnail:$id"), events)
-            assertFalse(cache.listFiles()!!.any { it.name.startsWith("note-thumbnail-") })
+            assertFalse(cache.listFiles()!!.any { it.name.startsWith("note-attachment-image-") })
         } finally {
             thumbnail.recycle()
         }

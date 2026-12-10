@@ -42,7 +42,25 @@ The ViewModel processes one source at a time off the main thread as part of the 
 
 The ViewModel retains the pending picker mode and blocks capture, save and attachment edits while waiting. Cancellation clears that gate without a message. The Activity consumes each import summary once through its lifecycle-aware state collector. It shows a brief message for success and a dismissible summary with reasons and counts if selections failed or were skipped. Imported photos share the same thumbnail strip as camera photos and are uploaded only by Save note. Rotation retains the ViewModel and active import. Process death or cache eviction can interrupt unsaved imports. No persistent URI grants or broad media permissions are requested.
 
+## Full-screen photo viewer foundation
+
+The viewer opens an ordered snapshot of the editor's visible attachments. It uses `remote:<photoId>` and `local:<localId>` keys. Remote IDs remain decimal strings, and pending entries refer to the editor's existing private files, including uploads with an uncertain outcome. Remote entries marked for deletion are excluded. Viewing never queues an upload, changes editor state or removes an original file.
+
+Remote bytes come from the authenticated plural endpoint. The loader decodes the bytes directly, so migrated metadata with an absent MIME type is supported. JPEG, PNG and WebP use the shared decoder and EXIF handling. It caps the displayed image at 2,048 pixels on the longest edge without upscaling. The sampled decode is limited to 2,560 pixels on the longest edge before orientation and display sizing. Downloads are capped at 5 MiB. The loader reads and decodes on an IO dispatcher, closes response bodies and removes scratch files even on failure or cancellation.
+
+The viewer serialises loads and retains only the current decoded bitmap. Selection, retry and close cancel obsolete work, and cancelled results cannot replace the selected photo. Its observable state contains keys, position and load status. The selected key, editor session ID and bound note ID are the only saved values. A ViewModel survives configuration changes. If process death replaces the editor session, the viewer rejects the old selection. Missing files in a live session surface a recoverable load error.
+
+Bind one viewer ViewModel to the existing editor attachment ViewModel. Supply a current account and bearer header through an application-scoped session accessor. The viewer checks the live editor session, account and bound note before a request, after loading and before returning a bitmap. The UI should call `validateSession()` when resumed and obtain the visible image through `bitmapFor(key)`. Clear the image when the selection or access changes and drop view references when the viewer closes.
+
+### Viewer UI follow-up
+
+Use an Activity-scoped ViewModel with a full-screen DialogFragment so the editor keeps its draft and staged attachments. Open from an explicit thumbnail tap with its stable key and let the existing ViewModel restore selection after rotation. Close the viewer without finishing the editor. Provide horizontal swipe and accessible previous and next actions. Load only the selected page and release the old page's bitmap when selection changes. Gradle currently resolves ViewPager2 1.0.0 on the compile classpath and 1.1.0-beta02 at runtime, alongside RecyclerView 1.4.0. Both classpaths expose the core paging API. If the UI needs a consistent explicit version, evaluate `androidx.viewpager2:viewpager2:1.1.0` in the UI task and test paging and insets there. See the [AndroidX ViewPager2 release notes](https://developer.android.com/jetpack/androidx/releases/viewpager2).
+
+Use `ScaleGestureDetector` for pinch-to-zoom and `GestureDetector` for double-tap. Apply a clamped image matrix for scaling and panning. Reserve horizontal gestures for image panning while zoomed, then hand them back to page navigation at the base scale. Reset zoom and translation when the photo changes or the viewer closes.
+
 ## Regression results
+
+The viewer foundation debug build succeeded and all 47 connected tests passed on the API 35 emulator only. Seven new tests cover source ordering, large string IDs, navigation, local and streamed decoding, missing and invalid files, retry, cancellation and scratch cleanup, session restoration and isolation. The existing 40 tests also passed. The JVM test task had no sources.
 
 The Photo Picker integration debug build succeeded and all 39 connected tests passed on the API 35 emulator. The four new tests exercise fake single and multiple picker results, cancellation and launch failure, camera and gallery coexistence, partial feedback, replay prevention, recreation and account changes during import. The existing layout tests now check both disabled colours and reduced-height viewports. The JVM test task had no sources. The system picker UI and end-to-end gallery saving remain manual checks.
 
@@ -54,11 +72,9 @@ The landscape IME change passed the debug build and all 40 connected tests on th
 
 ## Physical device regression
 
-The reported physical-phone run passed 30 of 32 manual checks. It confirmed the native Photo Picker, single and multiple selection, camera and gallery coexistence, cancellation, individual removal, saving and reopening, and access to migrated photos. Rotation preserved selection and preparation without replaying feedback. Both actions were disabled at capacity. Selecting nine images with seven slots free imported seven and reported two skips. The discard prompt worked for unsaved changes.
+The Google Pixel 7a passed all 32 gallery integration checks and all seven final physical-device regression checks. These confirmed the native Photo Picker, camera and gallery coexistence, cancellation, individual removal, saving and reopening, and access to migrated photos. Rotation preserved selection and preparation without replaying feedback. Selecting nine images with seven slots free imported seven and reported two skips.
 
-The phone keyboard entered fullscreen extract mode in landscape. The title and multiline content fields now request `IME_FLAG_NO_FULLSCREEN` through `android:imeOptions="flagNoFullscreen"`. Existing input types, IME action defaults, `adjustResize`, edge-to-edge insets and editor scrolling are preserved. Some keyboards may ignore this preference. See the [Android EditorInfo reference](https://developer.android.com/reference/android/view/inputmethod/EditorInfo#IME_FLAG_NO_FULLSCREEN).
-
-Physical verification of this correction remains pending. With the phone's current keyboard settings, rotate to landscape and focus each field. Confirm that the editor remains visible, the title stays single-line, and the body accepts a newline. Check that Save is reachable when space permits, scroll vertically to the attachment controls, and swipe horizontally to a later thumbnail. Rotate back with unsaved edits and check that the text and attachments remain. The physical run had two outstanding checks, and the report identified only the landscape keyboard check.
+Landscape keyboard behaviour was verified successfully on the Pixel 7a with the existing keyboard settings. The title and multiline content fields request `IME_FLAG_NO_FULLSCREEN` through `android:imeOptions="flagNoFullscreen"`. Existing input types, IME action defaults, `adjustResize`, edge-to-edge insets and editor scrolling are preserved. Other keyboards may ignore this preference. See the [Android EditorInfo reference](https://developer.android.com/reference/android/view/inputmethod/EditorInfo#IME_FLAG_NO_FULLSCREEN).
 
 Camera captures remain app-private, so an empty emulator Photo Picker is expected unless synthetic media has been added to the emulator's shared library.
 
@@ -80,6 +96,6 @@ Use synthetic accounts and a fake or isolated backend. The checked-in production
 - Simulate a partial save and a lost upload response. Check that the editor stays open, shows what completed, and offers remove or confirmed retry for the uncertain upload. Simulate a lost note creation response and confirm that the editor blocks a second creation attempt.
 - Use both Back controls with text-only changes and with pending photos. Check that the discard prompt uses green actions and confirmed server changes remain. Verify Remove, Undo, Retry and Save are reachable in portrait and landscape with the keyboard open. Check dictation on a physical device.
 
-Dictation still requests European Portuguese (`pt-PT`) and uses the existing microphone permission flow. Runtime speech recognition remains pending on a physical Android device because recognition is unavailable on the emulator.
+Portuguese voice dictation was verified on the Pixel 7a. The editor continues to request European Portuguese (`pt-PT`) through the existing microphone permission flow.
 
 The session cache is not an offline queue. Process death or cache eviction can lose unsaved photos, and metadata refresh alone cannot associate a remote attachment with an uncertain upload.

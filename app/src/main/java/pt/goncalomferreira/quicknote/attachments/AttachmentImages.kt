@@ -12,6 +12,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import okhttp3.ResponseBody
 import pt.goncalomferreira.quicknote.network.ApiService
 import java.io.File
 import java.io.IOException
@@ -79,14 +80,18 @@ private fun preparePhoto(source: File, destination: File, flattenTransparency: B
     }
 }
 
-internal fun decodeAttachment(file: File, dimension: Int): Bitmap? {
+internal fun decodeAttachment(
+    file: File,
+    dimension: Int,
+    maxDecodedDimension: Int = 2 * dimension - 1
+): Bitmap? {
     val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     BitmapFactory.decodeFile(file.path, bounds)
     if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
     var sample = 1
     val longest = maxOf(bounds.outWidth, bounds.outHeight)
-    while (longest / sample / 2 >= dimension) sample *= 2
+    while (longest / sample > maxDecodedDimension) sample *= 2
     val bitmap = BitmapFactory.decodeFile(file.path, BitmapFactory.Options().apply {
         inSampleSize = sample
     }) ?: return null
@@ -131,10 +136,19 @@ internal suspend fun downloadAttachmentThumbnail(
     val response = api.getNoteAttachment(token, noteId, photoId)
     response.errorBody()?.let { withContext(NonCancellable + Dispatchers.IO) { it.close() } }
     val body = response.body() ?: return null
+    return decodeStreamedAttachment(body, cacheDir, dimension)
+}
+
+internal suspend fun decodeStreamedAttachment(
+    body: ResponseBody,
+    cacheDir: File,
+    dimension: Int,
+    maxDecodedDimension: Int = 2 * dimension - 1
+): Bitmap? {
     val context = currentCoroutineContext()
     return try {
         runInterruptible(Dispatchers.IO) {
-            val file = File.createTempFile("note-thumbnail-", ".tmp", cacheDir)
+            val file = File.createTempFile("note-attachment-image-", ".tmp", cacheDir)
             try {
                 file.outputStream().use { output ->
                     val input = body.byteStream()
@@ -149,7 +163,7 @@ internal suspend fun downloadAttachmentThumbnail(
                         output.write(buffer, 0, read)
                     }
                 }
-                decodeAttachment(file, dimension)
+                decodeAttachment(file, dimension, maxDecodedDimension)
             } finally {
                 file.delete()
             }

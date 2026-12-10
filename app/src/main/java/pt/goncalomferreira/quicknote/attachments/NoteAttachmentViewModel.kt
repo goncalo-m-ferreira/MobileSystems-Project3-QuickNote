@@ -32,7 +32,7 @@ private val busyProblem = AttachmentProblem(AttachmentProblemKind.BUSY)
 class NoteAttachmentViewModel(
     private val api: ApiService,
     cacheDir: File,
-    private val ownerEmail: String,
+    internal val ownerEmail: String,
     remoteNoteId: Long? = null
 ) : ViewModel() {
     init {
@@ -40,13 +40,15 @@ class NoteAttachmentViewModel(
         require(remoteNoteId == null || remoteNoteId > 0) { "A valid remote note ID is required." }
     }
 
-    private val directory = File(cacheDir, "note-attachments-${UUID.randomUUID()}")
+    internal val sessionId = UUID.randomUUID().toString()
+    private val directory = File(cacheDir, "note-attachments-$sessionId")
     private val operation = Mutex()
     private val mutableState = MutableStateFlow(AttachmentState(remoteNoteId))
     val state = mutableState.asStateFlow()
 
     @Volatile
     private var cleared = false
+    internal val isSessionActive: Boolean get() = !cleared
 
     suspend fun bindRemoteNote(noteId: Long) = edit {
         require(noteId > 0) { "A valid remote note ID is required." }
