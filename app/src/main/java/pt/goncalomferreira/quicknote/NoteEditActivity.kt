@@ -4,20 +4,19 @@ import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.graphics.Matrix
-import android.media.ExifInterface
-import android.net.Uri
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.util.LruCache
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
@@ -26,25 +25,31 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.isVisible
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.button.MaterialButton
-import com.google.android.material.card.MaterialCardView
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.CreationExtras
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.MediaType
-import okhttp3.MultipartBody
-import okhttp3.RequestBody
+import pt.goncalomferreira.quicknote.attachments.AttachmentProblem
+import pt.goncalomferreira.quicknote.attachments.AttachmentProblemKind
+import pt.goncalomferreira.quicknote.attachments.AttachmentState
+import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
+import pt.goncalomferreira.quicknote.attachments.decodeAttachment
+import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.auth.SessionManager
 import pt.goncalomferreira.quicknote.data.AppDatabase
-import pt.goncalomferreira.quicknote.data.NoteDao
-import pt.goncalomferreira.quicknote.model.Note
 import pt.goncalomferreira.quicknote.network.ApiClient
-import pt.goncalomferreira.quicknote.network.ApiNoteMapper
-import pt.goncalomferreira.quicknote.network.NoteRequest
-import java.io.ByteArrayOutputStream
 import java.io.File
-import java.io.IOException
 
 class NoteEditActivity : AppCompatActivity() {
 
@@ -54,689 +59,411 @@ class NoteEditActivity : AppCompatActivity() {
     private lateinit var buttonGuardar: Button
     private lateinit var buttonEliminar: Button
     private lateinit var buttonDitado: Button
-
-    private lateinit var buttonCamera: MaterialButton
-    private lateinit var cardPhotoPreview: MaterialCardView
-    private lateinit var imageViewPhotoPreview: ImageView
-    private lateinit var buttonRemovePhoto: MaterialButton
-
+    private lateinit var buttonCamera: Button
+    private lateinit var refreshButton: Button
+    private lateinit var attachmentStrip: LinearLayout
+    private lateinit var editor: NoteEditorViewModel
     private lateinit var sessionManager: SessionManager
-    private lateinit var noteDao: NoteDao
+    private lateinit var ownerEmail: String
 
-    private var existingNote: Note? = null
+    private var textInitialized = false
+    private var renderedRows: List<AttachmentRow>? = null
+    private var thumbnailRefreshNeeded = false
+    private val thumbnails = LruCache<String, Bitmap>(12)
+    private val thumbnailRequests = MutableStateFlow(emptyList<ThumbnailRequest>())
 
-    // Photo state management
-    private var pendingPhotoBytes: ByteArray? = null
-    private var hasExistingRemotePhoto: Boolean = false
-    private var photoMarkedForDeletion: Boolean = false
-    private var hasPendingPhoto: Boolean = false
+    private data class AttachmentRow(
+        val key: String,
+        val remoteId: String? = null,
+        val localId: String? = null,
+        val file: File? = null,
+        val marked: Boolean = false,
+        val uncertain: Boolean = false
+    )
 
-    companion object {
-        private const val KEY_HAS_PENDING_PHOTO = "KEY_HAS_PENDING_PHOTO"
-        private const val KEY_PHOTO_MARKED_FOR_DELETION = "KEY_PHOTO_MARKED_FOR_DELETION"
-    }
-
-    private fun getTempPhotoUri(): Uri {
-        val tempFile = File(cacheDir, "temp_note_photo.jpg")
-        return FileProvider.getUriForFile(
-            this,
-            "${packageName}.fileprovider",
-            tempFile
-        )
-    }
-
-    private fun processPendingPhoto() {
-        val uri = getTempPhotoUri()
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                // Read EXIF orientation
-                var orientation = ExifInterface.ORIENTATION_NORMAL
-                contentResolver.openInputStream(uri)?.use { stream ->
-                    val exif = ExifInterface(stream)
-                    orientation = exif.getAttributeInt(
-                        ExifInterface.TAG_ORIENTATION,
-                        ExifInterface.ORIENTATION_NORMAL
-                    )
-                }
-
-                // Decode original bitmap
-                val originalBitmap = contentResolver.openInputStream(uri)?.use { stream ->
-                    BitmapFactory.decodeStream(stream)
-                }
-
-                if (originalBitmap != null) {
-                    // Apply EXIF rotation
-                    val rotatedBitmap = when (orientation) {
-                        ExifInterface.ORIENTATION_ROTATE_90 -> rotateBitmap(originalBitmap, 90f)
-                        ExifInterface.ORIENTATION_ROTATE_180 -> rotateBitmap(originalBitmap, 180f)
-                        ExifInterface.ORIENTATION_ROTATE_270 -> rotateBitmap(originalBitmap, 270f)
-                        else -> originalBitmap
-                    }
-
-                    // Scale down after rotation
-                    val resizedBitmap = scaleBitmapDown(rotatedBitmap, 1024)
-
-                    // Compress to JPEG 80%
-                    val byteArrayOutputStream = ByteArrayOutputStream()
-                    resizedBitmap.compress(Bitmap.CompressFormat.JPEG, 80, byteArrayOutputStream)
-                    val bytes = byteArrayOutputStream.toByteArray()
-
-                    pendingPhotoBytes = bytes
-                    hasPendingPhoto = true
-                    photoMarkedForDeletion = false
-
-                    withContext(Dispatchers.Main) {
-                        imageViewPhotoPreview.setImageBitmap(resizedBitmap)
-                        cardPhotoPreview.visibility = View.VISIBLE
-                    }
-                }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        this@NoteEditActivity,
-                        getString(R.string.error_unknown),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
-        }
-    }
+    private data class ThumbnailRequest(
+        val row: AttachmentRow,
+        val image: ImageView,
+        val status: TextView
+    )
 
     private val requestPermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
-    ) { isGranted: Boolean ->
-        if (isGranted) {
-            startDictation()
-        } else {
-            Toast.makeText(
-                this,
-                getString(R.string.microphone_permission_required),
-                Toast.LENGTH_SHORT
-            ).show()
-        }
+    ) { isGranted ->
+        if (isGranted) startDictation()
+        else toast(R.string.microphone_permission_required)
     }
 
     private val takePictureLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicture()
-    ) { success: Boolean ->
-        if (success) {
-            processPendingPhoto()
-        }
+    ) { success ->
+        if (::editor.isInitialized) editor.completeCapture(success)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        sessionManager = SessionManager(this)
-
-        val authHeader = sessionManager.getAuthorizationHeader()
-        val ownerEmail = sessionManager.getUserEmail()
-
-        if (authHeader == null || ownerEmail.isNullOrBlank()) {
+        val context = applicationContext
+        sessionManager = SessionManager(context)
+        val account = sessionManager.getUserEmail()
+        if (account.isNullOrBlank() || sessionManager.getAuthorizationHeader() == null) {
             redirectToLogin()
             return
         }
+        ownerEmail = account
 
-        if (savedInstanceState != null) {
-            hasPendingPhoto = savedInstanceState.getBoolean(KEY_HAS_PENDING_PHOTO, false)
-            photoMarkedForDeletion = savedInstanceState.getBoolean(KEY_PHOTO_MARKED_FOR_DELETION, false)
+        val accountSession = sessionManager
+        val cache = context.cacheDir
+        val api = ApiClient.apiService
+        val dao = AppDatabase.getDatabase(context).noteDao()
+        val editorNoteId = intent.getLongExtra("NOTE_ID", -1).takeIf { it > 0 }
+        val attachments = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T =
+                checkNotNull(modelClass.cast(NoteAttachmentViewModel(api, cache, account)))
+        })[NoteAttachmentViewModel::class.java]
+        editor = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+                checkNotNull(modelClass.cast(NoteEditorViewModel(
+                    extras.createSavedStateHandle(), dao, cache, account, editorNoteId,
+                    { accountSession.getAuthorizationHeader().takeIf { accountSession.getUserEmail() == account } },
+                    attachments, api
+                )))
+        })[NoteEditorViewModel::class.java]
+
+        if (!editor.belongsToAccount(account)) {
+            finish()
+            return
         }
 
+        textInitialized = savedInstanceState?.getBoolean("textInitialized") ?: false
         enableEdgeToEdge()
         setContentView(R.layout.activity_note_edit)
-
-        // Ajusta o conteúdo da Activity às barras do sistema preservando as margens da aplicação.
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val density = resources.displayMetrics.density
-            val basePaddingHorizontal = (20 * density).toInt()
-            val basePaddingVertical = (16 * density).toInt()
-
-            v.setPadding(
-                systemBars.left + basePaddingHorizontal,
-                systemBars.top + basePaddingVertical,
-                systemBars.right + basePaddingHorizontal,
-                systemBars.bottom + basePaddingVertical
-            )
-
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { view, insets ->
+            applyNoteEditorInsets(view, insets)
             insets
         }
 
-        // Botão voltar no cabeçalho
-        val buttonBack = findViewById<View>(R.id.buttonBack)
-        buttonBack?.setOnClickListener {
-            finish()
-        }
-
-        // Referências aos campos utilizados para criar/editar uma nota.
         editTextTitulo = findViewById(R.id.editTextTitulo)
         editTextConteudo = findViewById(R.id.editTextConteudo)
         buttonGuardar = findViewById(R.id.buttonGuardar)
         buttonEliminar = findViewById(R.id.buttonEliminar)
         buttonDitado = findViewById(R.id.buttonDitado)
-
         buttonCamera = findViewById(R.id.buttonCamera)
-        cardPhotoPreview = findViewById(R.id.cardPhotoPreview)
-        imageViewPhotoPreview = findViewById(R.id.imageViewPhotoPreview)
-        buttonRemovePhoto = findViewById(R.id.buttonRemovePhoto)
-
-        if (hasPendingPhoto) {
-            processPendingPhoto()
-        }
-
-        buttonDitado.setOnClickListener {
-            checkSpeechAndStart()
-        }
-
-        buttonCamera.setOnClickListener {
-            try {
-                val uri = getTempPhotoUri()
-                takePictureLauncher.launch(uri)
-            } catch (_: Exception) {
-                Toast.makeText(this, getString(R.string.error_unknown), Toast.LENGTH_SHORT).show()
-            }
-        }
-
-        buttonRemovePhoto.setOnClickListener {
-            pendingPhotoBytes = null
-            hasPendingPhoto = false
-            if (hasExistingRemotePhoto) {
-                photoMarkedForDeletion = true
-                hasExistingRemotePhoto = false
-            }
-            imageViewPhotoPreview.setImageDrawable(null)
-            cardPhotoPreview.visibility = View.GONE
-        }
-
-        // Obtém o DAO através da instância única da base de dados Room.
-        noteDao = AppDatabase
-            .getDatabase(applicationContext)
-            .noteDao()
-
-        val noteId = intent.getLongExtra("NOTE_ID", -1L)
-
-        // Verifica se o editor foi aberto para criar ou editar uma nota.
-        if (noteId != -1L) {
-            buttonGuardar.isEnabled = false
-
-            lifecycleScope.launch {
-                val loadedNote = noteDao.getById(noteId)
-                existingNote = loadedNote
-
-                if (loadedNote == null) {
-                    Toast.makeText(
-                        this@NoteEditActivity,
-                        getString(R.string.note_not_found),
-                        Toast.LENGTH_SHORT
-                    ).show()
-
-                    finish()
-                    return@launch
-                }
-
-                if (savedInstanceState == null) {
-                    editTextTitulo.setText(loadedNote.title)
-                    editTextConteudo.setText(loadedNote.content)
-                }
-
-                findViewById<TextView>(R.id.textViewEditorTitulo).text =
-                    getString(R.string.editor_edit_note_title)
-                buttonEliminar.visibility = View.VISIBLE
-
-                val remoteId = loadedNote.remoteId
-                if (remoteId != null && loadedNote.ownerEmail != Note.LEGACY_OWNER) {
-                    if (!hasPendingPhoto && !photoMarkedForDeletion) {
-                        loadRemotePhoto(authHeader, remoteId)
-                    }
-                }
-
-                buttonGuardar.isEnabled = true
-            }
-        }
-
-        // Pede confirmação antes de eliminar a nota na API e no Room.
+        refreshButton = findViewById(R.id.attachmentRefresh)
+        attachmentStrip = findViewById(R.id.attachmentStrip)
+        findViewById<View>(R.id.buttonBack).setOnClickListener { requestLeave() }
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = requestLeave()
+        })
+        buttonDitado.setOnClickListener { checkSpeechAndStart() }
+        buttonCamera.setOnClickListener { launchCamera() }
+        buttonGuardar.setOnClickListener { saveNote() }
         buttonEliminar.setOnClickListener {
-            val note = existingNote ?: return@setOnClickListener
-
-            if (note.remoteId == null || note.ownerEmail == Note.LEGACY_OWNER) {
-                Toast.makeText(
-                    this,
-                    getString(R.string.error_legacy_note_operation),
-                    Toast.LENGTH_SHORT
-                ).show()
-                return@setOnClickListener
-            }
-
             AlertDialog.Builder(this)
                 .setTitle(R.string.delete_note)
                 .setMessage(R.string.delete_note_confirmation)
                 .setNegativeButton(R.string.cancel, null)
-                .setPositiveButton(R.string.delete_note) { _, _ ->
-                    deleteNoteFromApiAndRoom(authHeader, note)
-                }
-                .show()
+                .setPositiveButton(R.string.delete_note) { _, _ -> editor.deleteNote() }
+                .showWithEditorColours()
         }
 
-        buttonGuardar.setOnClickListener {
-            val titulo = editTextTitulo.text.toString().trim()
-            val conteudo = editTextConteudo.text.toString().trim()
-
-            // Valida os dados antes de permitir a gravação da nota.
-            if (titulo.isEmpty()) {
-                editTextTitulo.error = getString(R.string.note_title_required)
-                return@setOnClickListener
-            }
-
-            if (conteudo.isEmpty()) {
-                editTextConteudo.error = getString(R.string.note_content_required)
-                return@setOnClickListener
-            }
-
-            val note = existingNote
-            if (note == null) {
-                createNoteInApiAndRoom(authHeader, ownerEmail, titulo, conteudo)
-            } else {
-                if (note.remoteId == null || note.ownerEmail == Note.LEGACY_OWNER) {
-                    Toast.makeText(
-                        this,
-                        getString(R.string.error_legacy_note_operation),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    return@setOnClickListener
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    combine(editor.state, attachments.state) { note, photos -> note to photos }.collect { (note, photos) ->
+                        render(note, photos)
+                    }
                 }
-                updateNoteInApiAndRoom(authHeader, ownerEmail, note, titulo, conteudo)
+                launch {
+                    thumbnailRequests.collectLatest { requests ->
+                        for (request in requests) loadThumbnail(request)
+                    }
+                }
             }
         }
+        render(editor.state.value, attachments.state.value)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (::editor.isInitialized && sessionManager.getUserEmail() != ownerEmail) finish()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
-        outState.putBoolean(KEY_HAS_PENDING_PHOTO, hasPendingPhoto)
-        outState.putBoolean(KEY_PHOTO_MARKED_FOR_DELETION, photoMarkedForDeletion)
+        outState.putBoolean("textInitialized", textInitialized)
     }
 
-    private fun loadRemotePhoto(authHeader: String, remoteId: Long) {
-        lifecycleScope.launch(Dispatchers.IO) {
-            try {
-                val response = ApiClient.apiService.getNotePhoto(authHeader, remoteId)
-                if (response.isSuccessful) {
-                    val responseBody = response.body()
-                    val bitmap = responseBody?.byteStream()?.use { inputStream ->
-                        BitmapFactory.decodeStream(inputStream)
-                    }
-                    if (bitmap != null) {
-                        hasExistingRemotePhoto = true
-                        withContext(Dispatchers.Main) {
-                            imageViewPhotoPreview.setImageBitmap(bitmap)
-                            cardPhotoPreview.visibility = View.VISIBLE
-                        }
-                    } else {
-                        withContext(Dispatchers.Main) {
-                            Toast.makeText(
-                                this@NoteEditActivity,
-                                getString(R.string.error_photo_load),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-                } else {
-                    when (response.code()) {
-                        404 -> {
-                            // Nota não tem fotografia; manter preview escondido e não mostrar Toast
-                        }
-                        401, 403 -> {
-                            withContext(Dispatchers.Main) {
-                                redirectToLogin()
-                            }
-                        }
-                        else -> {
-                            withContext(Dispatchers.Main) {
-                                Toast.makeText(
-                                    this@NoteEditActivity,
-                                    getString(R.string.error_photo_load),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        }
-                    }
-                }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        this@NoteEditActivity,
-                        getString(R.string.error_photo_load),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+    private fun launchCamera() {
+        val file = editor.beginCapture() ?: return
+        try {
+            val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
+            takePictureLauncher.launch(uri)
+        } catch (_: RuntimeException) {
+            editor.completeCapture(success = false, launchFailed = true)
+        }
+    }
+
+    private fun saveNote() {
+        val title = editTextTitulo.text.toString().trim()
+        val content = editTextConteudo.text.toString().trim()
+        if (title.isEmpty()) {
+            editTextTitulo.error = getString(R.string.note_title_required)
+            return
+        }
+        if (content.isEmpty()) {
+            editTextConteudo.error = getString(R.string.note_content_required)
+            return
+        }
+        editor.save(title, content)
+    }
+
+    private fun render(note: NoteEditorState, photos: AttachmentState) {
+        if (sessionManager.getUserEmail() != ownerEmail) {
+            finish()
+            return
+        }
+        note.exit?.let {
+            if (!isFinishing) {
+                toast(when (it) {
+                    EditorExit.SAVED -> R.string.note_saved
+                    EditorExit.DELETED -> R.string.note_deleted
+                    EditorExit.MISSING -> R.string.note_not_found
+                })
+                finish()
             }
+            return
         }
-    }
-
-    private suspend fun syncPhotoAfterSave(authHeader: String, remoteId: Long) {
-        if (photoMarkedForDeletion) {
-            try {
-                val response = ApiClient.apiService.deleteNotePhoto(authHeader, remoteId)
-                if (response.isSuccessful || response.code() == 404) {
-                    photoMarkedForDeletion = false
-                } else {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.error_photo_delete),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        this@NoteEditActivity,
-                        getString(R.string.error_photo_delete),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
+        if (!textInitialized && (note.note != null || !note.busy)) {
+            note.note?.let {
+                editTextTitulo.setText(it.title)
+                editTextConteudo.setText(it.content)
             }
-        } else if (pendingPhotoBytes != null) {
-            val bytes = pendingPhotoBytes!!
-            try {
-                val mediaType = MediaType.parse("image/jpeg")
-                val requestBody = RequestBody.create(mediaType, bytes)
-                val part = MultipartBody.Part.createFormData("photo", "photo.jpg", requestBody)
-                val response = ApiClient.apiService.uploadNotePhoto(authHeader, remoteId, part)
-
-                if (response.isSuccessful) {
-                    hasPendingPhoto = false
-                    pendingPhotoBytes = null
-                } else {
-                    withContext(Dispatchers.Main) {
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.error_photo_upload),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-                }
-            } catch (_: Exception) {
-                withContext(Dispatchers.Main) {
-                    Toast.makeText(
-                        this@NoteEditActivity,
-                        getString(R.string.error_photo_upload),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                }
-            }
+            textInitialized = true
         }
-    }
-
-    private fun rotateBitmap(bitmap: Bitmap, degrees: Float): Bitmap {
-        val matrix = Matrix()
-        matrix.postRotate(degrees)
-        val rotated = Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
-        if (rotated != bitmap) {
-            bitmap.recycle()
+        if (note.note != null || photos.remoteNoteId != null) {
+            findViewById<TextView>(R.id.textViewEditorTitulo).setText(R.string.editor_edit_note_title)
         }
-        return rotated
-    }
-
-    private fun scaleBitmapDown(bitmap: Bitmap, maxDimension: Int): Bitmap {
-        val width = bitmap.width
-        val height = bitmap.height
-        if (width <= maxDimension && height <= maxDimension) return bitmap
-
-        val ratio = width.toFloat() / height.toFloat()
-        val targetWidth: Int
-        val targetHeight: Int
-
-        if (width > height) {
-            targetWidth = maxDimension
-            targetHeight = (maxDimension / ratio).toInt()
-        } else {
-            targetHeight = maxDimension
-            targetWidth = (maxDimension * ratio).toInt()
-        }
-
-        return Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
-    }
-
-    private fun setUiEnabled(enabled: Boolean) {
-        buttonGuardar.isEnabled = enabled
+        val enabled = note.ready && !note.busy && !note.capturePending && !photos.isBusy
+        val uncertain = photos.pendingUploads.any { it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD }
+        buttonGuardar.isEnabled = enabled && !note.creationUncertain
+        buttonEliminar.isVisible = note.note != null
         buttonEliminar.isEnabled = enabled
         buttonDitado.isEnabled = enabled
-        buttonCamera.isEnabled = enabled
-    }
+        editTextTitulo.isEnabled = enabled
+        editTextConteudo.isEnabled = enabled
+        buttonCamera.isEnabled = enabled && !uncertain && editor.canAddAttachment()
 
-    private fun createNoteInApiAndRoom(
-        authHeader: String,
-        ownerEmail: String,
-        titulo: String,
-        conteudo: String
-    ) {
-        setUiEnabled(false)
-
-        lifecycleScope.launch {
-            try {
-                val response = ApiClient.apiService.createNote(
-                    authHeader,
-                    NoteRequest(titulo, conteudo)
-                )
-
-                if (response.isSuccessful) {
-                    val apiNote = response.body()?.note
-                    val noteToInsert = if (apiNote != null) {
-                        ApiNoteMapper.toEntity(apiNote, ownerEmail)
-                    } else null
-
-                    if (noteToInsert != null) {
-                        val remoteId = apiNote?.id
-                        if (remoteId != null) {
-                            syncPhotoAfterSave(authHeader, remoteId)
-                        }
-
-                        noteDao.insert(noteToInsert)
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.note_saved),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        finish()
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.error_save_note),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        setUiEnabled(true)
-                    }
-                } else {
-                    when (response.code()) {
-                        400 -> {
-                            Toast.makeText(
-                                this@NoteEditActivity,
-                                getString(R.string.error_invalid_data),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            setUiEnabled(true)
-                        }
-                        401, 403 -> redirectToLogin()
-                        else -> {
-                            Toast.makeText(
-                                this@NoteEditActivity,
-                                getString(R.string.error_server),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            setUiEnabled(true)
-                        }
-                    }
-                }
-            } catch (_: IOException) {
-                Toast.makeText(
-                    this@NoteEditActivity,
-                    getString(R.string.error_save_note_connection),
-                    Toast.LENGTH_SHORT
-                ).show()
-                setUiEnabled(true)
-            } catch (_: Exception) {
-                Toast.makeText(
-                    this@NoteEditActivity,
-                    getString(R.string.error_save_note),
-                    Toast.LENGTH_SHORT
-                ).show()
-                setUiEnabled(true)
+        findViewById<TextView>(R.id.attachmentCount).text = when {
+            uncertain -> getString(R.string.attachment_count_uncertain, photos.effectiveCount)
+            photos.remoteNoteId != null && !photos.metadataLoaded -> getString(R.string.attachment_count_unknown)
+            else -> getString(R.string.attachment_count, photos.effectiveCount)
+        }
+        val attachmentProblem = note.attachmentProblem
+            ?: photos.pendingUploads.firstNotNullOfOrNull { it.problem }
+            ?: photos.deletionProblems.values.firstOrNull()
+            ?: photos.loadProblem
+        val authRequired = note.notice == EditorNotice.AUTHENTICATION ||
+            attachmentProblem?.kind == AttachmentProblemKind.AUTHENTICATION
+        refreshButton.isVisible = authRequired || (photos.remoteNoteId != null &&
+            (photos.loadProblem != null || attachmentProblem?.kind in setOf(AttachmentProblemKind.NOT_FOUND, AttachmentProblemKind.LIMIT_REACHED) ||
+                uncertain || thumbnailRefreshNeeded))
+        refreshButton.isEnabled = !note.busy && !note.capturePending && !photos.isBusy
+        refreshButton.setText(if (authRequired) R.string.login_button else R.string.attachment_refresh)
+        refreshButton.setOnClickListener {
+            if (authRequired) requestLeave(signIn = true)
+            else {
+                thumbnails.evictAll()
+                thumbnailRefreshNeeded = false
+                renderedRows = null
+                editor.refreshAttachments()
             }
+        }
+
+        val rows = photos.remotePhotos.map {
+            AttachmentRow("remote:${it.id}:${it.createdAt}:${it.mimeType}", remoteId = it.id, marked = it.id in photos.pendingDeletions)
+        } + photos.pendingUploads.map {
+            AttachmentRow("local:${it.localId}", localId = it.localId, file = it.file,
+                uncertain = it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD)
+        }
+        renderRows(rows, enabled, photos.effectiveCount < 10)
+        val status = mutableListOf<String>()
+        note.syncResult?.takeIf { !it.isComplete }?.let {
+            status += getString(R.string.attachment_partial, it.uploaded, it.deleted,
+                photos.pendingUploads.size + photos.pendingDeletions.size)
+        }
+        if (uncertain) status += getString(R.string.attachment_uncertain)
+        if (attachmentProblem != null && attachmentProblem.kind != AttachmentProblemKind.UNCERTAIN_UPLOAD) {
+            status += attachmentMessage(attachmentProblem, photos.loadProblem == attachmentProblem)
+        } else if (photos.loadProblem != null && photos.loadProblem != attachmentProblem) {
+            status += attachmentMessage(photos.loadProblem, loadingList = true)
+        }
+        if (note.creationUncertain && !note.busy) status += getString(R.string.note_create_uncertain)
+        note.notice?.takeUnless { it == EditorNotice.CREATE_UNCERTAIN }?.let { status += getString(noticeMessage(it)) }
+        if (!uncertain && photos.effectiveCount >= 10) status += getString(R.string.attachment_capacity_reached)
+        if (note.busy || photos.isBusy) status.add(0, getString(R.string.attachment_working))
+        if (status.isEmpty()) {
+            if (rows.isEmpty()) status += getString(R.string.attachment_empty)
+        }
+        findViewById<TextView>(R.id.attachmentStatus).apply {
+            isVisible = status.isNotEmpty()
+            text = status.distinct().joinToString("\n")
         }
     }
 
-    private fun updateNoteInApiAndRoom(
-        authHeader: String,
-        ownerEmail: String,
-        currentNote: Note,
-        titulo: String,
-        conteudo: String
-    ) {
-        val remoteId = currentNote.remoteId ?: return
-        setUiEnabled(false)
-
-        lifecycleScope.launch {
-            try {
-                val response = ApiClient.apiService.updateNote(
-                    authHeader,
-                    remoteId,
-                    NoteRequest(titulo, conteudo)
+    private fun renderRows(rows: List<AttachmentRow>, enabled: Boolean, canUndo: Boolean) {
+        findViewById<View>(R.id.attachmentScroll).isVisible = rows.isNotEmpty()
+        if (rows != renderedRows) {
+            renderedRows = rows
+            attachmentStrip.removeAllViews()
+            thumbnailRequests.value = rows.mapIndexed { index, row ->
+                val item = layoutInflater.inflate(R.layout.item_note_attachment, attachmentStrip, false)
+                val image = item.findViewById<ImageView>(R.id.attachmentThumbnail)
+                val caption = item.findViewById<TextView>(R.id.attachmentThumbnailStatus)
+                image.tag = row.key
+                image.alpha = if (row.marked) 0.45f else 1f
+                image.contentDescription = getString(
+                    when {
+                        row.marked -> R.string.attachment_marked_description
+                        row.localId != null -> R.string.attachment_pending_description
+                        else -> R.string.attachment_photo_description
+                    }, index + 1
                 )
-
-                if (response.isSuccessful) {
-                    val apiNote = response.body()?.note
-                    val noteToUpdate = if (apiNote != null) {
-                        ApiNoteMapper.toEntity(apiNote, ownerEmail, localId = currentNote.id)
-                    } else null
-
-                    if (noteToUpdate != null) {
-                        syncPhotoAfterSave(authHeader, remoteId)
-
-                        noteDao.update(noteToUpdate)
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.note_saved),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        finish()
-                    } else {
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.error_save_note),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        setUiEnabled(true)
-                    }
-                } else {
-                    when (response.code()) {
-                        404 -> {
-                            Toast.makeText(
-                                this@NoteEditActivity,
-                                getString(R.string.error_note_not_found_server),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            noteDao.delete(currentNote)
-                            finish()
-                        }
-                        400 -> {
-                            Toast.makeText(
-                                this@NoteEditActivity,
-                                getString(R.string.error_invalid_data),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            setUiEnabled(true)
-                        }
-                        401, 403 -> redirectToLogin()
-                        else -> {
-                            Toast.makeText(
-                                this@NoteEditActivity,
-                                getString(R.string.error_server),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                            setUiEnabled(true)
+                item.findViewById<Button>(R.id.attachmentItemAction).apply {
+                    setText(if (row.marked) R.string.attachment_undo else R.string.attachment_remove)
+                    contentDescription = getString(
+                        if (row.marked) R.string.attachment_undo_description else R.string.attachment_remove_description,
+                        index + 1
+                    )
+                    setOnClickListener {
+                        when {
+                            row.localId != null -> editor.removePending(row.localId)
+                            row.marked && row.remoteId != null -> editor.undoDeletion(row.remoteId)
+                            row.remoteId != null -> editor.markForDeletion(row.remoteId)
                         }
                     }
                 }
-            } catch (_: IOException) {
-                Toast.makeText(
-                    this@NoteEditActivity,
-                    getString(R.string.error_save_note_connection),
-                    Toast.LENGTH_SHORT
-                ).show()
-                setUiEnabled(true)
-            } catch (_: Exception) {
-                Toast.makeText(
-                    this@NoteEditActivity,
-                    getString(R.string.error_save_note),
-                    Toast.LENGTH_SHORT
-                ).show()
-                setUiEnabled(true)
-            }
-        }
-    }
-
-    private fun deleteNoteFromApiAndRoom(authHeader: String, currentNote: Note) {
-        val remoteId = currentNote.remoteId ?: return
-        setUiEnabled(false)
-
-        lifecycleScope.launch {
-            try {
-                val response = ApiClient.apiService.deleteNote(
-                    authHeader,
-                    remoteId
-                )
-
-                if (response.isSuccessful || response.code() == 404) {
-                    noteDao.delete(currentNote)
-
-                    val message = if (response.code() == 404) {
-                        getString(R.string.error_note_not_found_server)
-                    } else {
-                        getString(R.string.note_deleted)
-                    }
-
-                    Toast.makeText(
-                        this@NoteEditActivity,
-                        message,
-                        Toast.LENGTH_SHORT
-                    ).show()
-
-                    finish()
-                } else if (response.code() == 401 || response.code() == 403) {
-                    redirectToLogin()
-                } else {
-                    Toast.makeText(
-                        this@NoteEditActivity,
-                        getString(R.string.error_delete_note),
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    setUiEnabled(true)
+                item.findViewById<Button>(R.id.attachmentItemRetry).apply {
+                    isVisible = row.uncertain
+                    if (row.uncertain) setOnClickListener { confirmUploadRetry(checkNotNull(row.localId)) }
                 }
-            } catch (_: IOException) {
-                Toast.makeText(
-                    this@NoteEditActivity,
-                    getString(R.string.error_delete_note_connection),
-                    Toast.LENGTH_SHORT
-                ).show()
-                setUiEnabled(true)
-            } catch (_: Exception) {
-                Toast.makeText(
-                    this@NoteEditActivity,
-                    getString(R.string.error_delete_note),
-                    Toast.LENGTH_SHORT
-                ).show()
-                setUiEnabled(true)
+                attachmentStrip.addView(item)
+                ThumbnailRequest(row, image, caption)
             }
         }
+        rows.forEachIndexed { index, row ->
+            val item = attachmentStrip.getChildAt(index)
+            item.findViewById<Button>(R.id.attachmentItemAction).isEnabled = enabled && (!row.marked || canUndo)
+            item.findViewById<Button>(R.id.attachmentItemRetry).isEnabled = enabled
+        }
     }
+
+    private suspend fun loadThumbnail(request: ThumbnailRequest) {
+        val row = request.row
+        val initialOwner = sessionManager.getUserEmail()
+        if (initialOwner != ownerEmail) return
+        val dimension = (104 * resources.displayMetrics.density).toInt().coerceIn(104, 416)
+        val bitmap = thumbnails.get(row.key) ?: try {
+            if (row.file != null) {
+                withContext(Dispatchers.IO) { decodeAttachment(row.file, dimension) }
+            } else {
+                val noteId = editor.attachments.state.value.remoteNoteId ?: return
+                val token = sessionManager.getAuthorizationHeader() ?: return
+                downloadAttachmentThumbnail(ApiClient.apiService, token, noteId, checkNotNull(row.remoteId), cacheDir, dimension)
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            null
+        }
+        if (sessionManager.getUserEmail() != ownerEmail ||
+            thumbnailRequests.value.none { it.image === request.image } || request.image.tag != row.key
+        ) return
+        if (bitmap == null) {
+            request.status.setText(R.string.attachment_thumbnail_error)
+            if (row.remoteId != null && !thumbnailRefreshNeeded) {
+                thumbnailRefreshNeeded = true
+                render(editor.state.value, editor.attachments.state.value)
+            }
+        } else {
+            thumbnails.put(row.key, bitmap)
+            request.image.setImageBitmap(bitmap)
+            request.status.isVisible = false
+        }
+    }
+
+    private fun confirmUploadRetry(localId: String) {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.attachment_retry_title)
+            .setMessage(R.string.attachment_retry_confirmation)
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(R.string.attachment_retry) { _, _ -> editor.approveUploadRetry(localId) }
+            .showWithEditorColours()
+    }
+
+    private fun requestLeave(signIn: Boolean = false) {
+        if (!::editor.isInitialized) return
+        val note = editor.state.value
+        val photos = editor.attachments.state.value
+        if (note.busy || note.capturePending || photos.isBusy) {
+            toast(R.string.attachment_working)
+            return
+        }
+        val leave = { if (signIn) redirectToLogin() else finish() }
+        val textChanged = note.hasUnsavedText(editTextTitulo.text.toString(), editTextConteudo.text.toString())
+        if (!textChanged && photos.pendingUploads.isEmpty() && photos.pendingDeletions.isEmpty() &&
+            !note.creationUncertain
+        ) {
+            leave()
+        } else {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.attachment_discard_title)
+                .setMessage(R.string.attachment_discard_confirmation)
+                .setNegativeButton(R.string.cancel, null)
+                .setPositiveButton(R.string.attachment_discard) { _, _ -> leave() }
+                .showWithEditorColours()
+        }
+    }
+
+    private fun AlertDialog.Builder.showWithEditorColours() {
+        val dialog = show()
+        val colour = ContextCompat.getColor(this@NoteEditActivity, R.color.quicknote_green_action)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colour)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colour)
+    }
+
+    private fun attachmentMessage(problem: AttachmentProblem, loadingList: Boolean): String = getString(when (problem.kind) {
+        AttachmentProblemKind.AUTHENTICATION, AttachmentProblemKind.ACCOUNT_CHANGED -> R.string.attachment_sign_in
+        AttachmentProblemKind.NOT_FOUND ->
+            if (loadingList) R.string.attachment_note_unavailable else R.string.attachment_not_found
+        AttachmentProblemKind.INVALID_REQUEST -> R.string.attachment_invalid
+        AttachmentProblemKind.LIMIT_REACHED -> R.string.attachment_limit
+        AttachmentProblemKind.TOO_LARGE -> R.string.attachment_too_large
+        AttachmentProblemKind.LOCAL_FILE -> R.string.attachment_file_missing
+        AttachmentProblemKind.NETWORK_ERROR -> R.string.error_connection
+        AttachmentProblemKind.UNCERTAIN_UPLOAD -> R.string.attachment_uncertain
+        else -> R.string.error_photo_load
+    })
+
+    private fun noticeMessage(notice: EditorNotice): Int = when (notice) {
+        EditorNotice.CAMERA -> R.string.attachment_camera_error
+        EditorNotice.AUTHENTICATION -> R.string.attachment_sign_in
+        EditorNotice.SERVER -> R.string.error_server
+        EditorNotice.CONNECTION -> R.string.error_connection
+        EditorNotice.INVALID_NOTE -> R.string.error_invalid_data
+        EditorNotice.NOTE_MISSING -> R.string.error_note_not_found_server
+        EditorNotice.LEGACY_NOTE -> R.string.error_legacy_note_operation
+        EditorNotice.CACHE_REFRESH -> R.string.attachment_cache_refresh_error
+        EditorNotice.CREATE_UNCERTAIN -> R.string.note_create_uncertain
+        EditorNotice.ATTACHMENT_LIMIT -> R.string.attachment_limit
+    }
+
+    private fun toast(message: Int) = Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
 
     private fun redirectToLogin() {
         sessionManager.clearSession()
-        val intent = Intent(this, LoginActivity::class.java).apply {
+        startActivity(Intent(this, LoginActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
-        }
-        startActivity(intent)
+        })
         finish()
     }
 
@@ -831,7 +558,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun appendRecognizedText(recognizedText: String) {
-        if (recognizedText.isBlank()) return
+        if (recognizedText.isBlank() || editor.state.value.busy || editor.state.value.capturePending) return
 
         val existingText = editTextConteudo.text.toString()
 
@@ -852,4 +579,14 @@ class NoteEditActivity : AppCompatActivity() {
         speechRecognizer?.destroy()
         speechRecognizer = null
     }
+}
+
+internal fun applyNoteEditorInsets(view: View, insets: WindowInsetsCompat) {
+    val safeArea = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+    )
+    val density = view.resources.displayMetrics.density
+    val horizontal = (20 * density).toInt()
+    val vertical = ((if (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0) 8 else 16) * density).toInt()
+    view.setPadding(safeArea.left + horizontal, safeArea.top + vertical, safeArea.right + horizontal, safeArea.bottom + vertical)
 }

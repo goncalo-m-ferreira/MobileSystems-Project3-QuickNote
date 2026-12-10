@@ -29,6 +29,9 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): Note?
 
+    @Query("SELECT * FROM notes WHERE ownerEmail = :ownerEmail AND remoteId = :remoteId LIMIT 1")
+    suspend fun getByRemoteId(ownerEmail: String, remoteId: Long): Note?
+
     // Obtem todas as notas de um determinado utilizador (ownerEmail), ordenadas pela mais recente.
     @Query("SELECT * FROM notes WHERE ownerEmail = :ownerEmail ORDER BY updatedAt DESC")
     suspend fun getByOwnerEmail(ownerEmail: String): List<Note>
