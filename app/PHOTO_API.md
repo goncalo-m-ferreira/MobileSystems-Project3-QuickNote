@@ -50,6 +50,18 @@ The gallery preparation debug build and all 35 connected tests passed on the API
 
 The preceding editor regression run passed all 30 connected tests on the API 35 emulator using synthetic data and fake API responses. The JVM test task had no sources. The new tests cover disabled camera colours, synthetic portrait and landscape viewports with and without keyboard insets, text-only edits, and recovery from a stale attachment limit error. The viewport tests measure layout geometry. The checklist below covers the remaining hands-on checks.
 
+The landscape IME change passed the debug build and all 40 connected tests on the API 35 emulator only. The new test checks the `EditorInfo` sent by both fields, the default IME action mask and the single-line and multiline input modes. Existing viewport tests still cover Save and attachment controls under reduced height. The JVM test task had no sources.
+
+## Physical device regression
+
+The reported physical-phone run passed 30 of 32 manual checks. It confirmed the native Photo Picker, single and multiple selection, camera and gallery coexistence, cancellation, individual removal, saving and reopening, and access to migrated photos. Rotation preserved selection and preparation without replaying feedback. Both actions were disabled at capacity. Selecting nine images with seven slots free imported seven and reported two skips. The discard prompt worked for unsaved changes.
+
+The phone keyboard entered fullscreen extract mode in landscape. The title and multiline content fields now request `IME_FLAG_NO_FULLSCREEN` through `android:imeOptions="flagNoFullscreen"`. Existing input types, IME action defaults, `adjustResize`, edge-to-edge insets and editor scrolling are preserved. Some keyboards may ignore this preference. See the [Android EditorInfo reference](https://developer.android.com/reference/android/view/inputmethod/EditorInfo#IME_FLAG_NO_FULLSCREEN).
+
+Physical verification of this correction remains pending. With the phone's current keyboard settings, rotate to landscape and focus each field. Confirm that the editor remains visible, the title stays single-line, and the body accepts a newline. Check that Save is reachable when space permits, scroll vertically to the attachment controls, and swipe horizontally to a later thumbnail. Rotate back with unsaved edits and check that the text and attachments remain. The physical run had two outstanding checks, and the report identified only the landscape keyboard check.
+
+Camera captures remain app-private, so an empty emulator Photo Picker is expected unless synthetic media has been added to the emulator's shared library.
+
 ## Manual emulator checklist
 
 Use synthetic device photos and a fake or isolated API.

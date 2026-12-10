@@ -1,9 +1,12 @@
 package pt.goncalomferreira.quicknote
 
 import android.graphics.Rect
+import android.text.InputType
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
 import android.view.View
+import android.view.inputmethod.EditorInfo
+import android.widget.EditText
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
@@ -45,6 +48,21 @@ class NoteEditorLayoutTest {
         verifyViewport(390, 740, 0)
         verifyViewport(720, 340, 0)
         verifyViewport(720, 340, 170)
+    }
+
+    @Test
+    fun editorFieldsRequestNonFullscreenImeAndKeepTheirLineModes() = onMain {
+        val root = inflater().inflate(R.layout.activity_note_edit, null)
+        val fields = listOf(R.id.editTextTitulo to false, R.id.editTextConteudo to true)
+
+        for ((id, multiline) in fields) {
+            val field = root.findViewById<EditText>(id)
+            val editorInfo = EditorInfo()
+            checkNotNull(field.onCreateInputConnection(editorInfo))
+            assertTrue(editorInfo.imeOptions and EditorInfo.IME_FLAG_NO_FULLSCREEN != 0)
+            assertEquals(EditorInfo.IME_ACTION_UNSPECIFIED, field.imeOptions and EditorInfo.IME_MASK_ACTION)
+            assertEquals(multiline, editorInfo.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE != 0)
+        }
     }
 
     @Test
