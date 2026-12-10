@@ -53,7 +53,7 @@ async function startServer() {
     await requirePhotoSchema();
     await initDb();
 
-    const server = app.listen(PORT, () => {
+    const server = app.listen(PORT, process.env.QUICKNOTE_BIND_HOST, () => {
       console.log(`QuickNote API running on port ${server.address().port}`);
     });
   } catch (error) {

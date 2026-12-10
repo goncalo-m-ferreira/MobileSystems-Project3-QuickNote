@@ -49,9 +49,19 @@ The `notes_location_check` constraint accepts either two valid coordinates with 
 
 The migration takes the same transaction-level advisory lock as 001. It records `002_note_location` only after the columns and constraint have been added successfully. A failed migration rolls back its changes. A rerun verifies that the tracked schema has the expected nullable column types and a validated named constraint. It preserves existing location values. Unexpected conflicts or missing schema objects require investigation before retrying. All pre-existing notes start with NULL location columns. User and note IDs, timestamps, legacy photo columns, attachment rows and relationships are preserved.
 
-### Future note API contract
+### Note REST API contract
 
-The existing note endpoints will eventually return `"location": null` for notes without a location, or a location object such as `{"latitude":38.7223,"longitude":-9.1393,"address":"Praça do Comércio, Lisboa"}`. Coordinates are JSON numbers. The address is a JSON string or null. Clients can omit the address when sending a coordinate pair.
+Send `Authorization: Bearer <token>` on every request. Writes use `Content-Type: application/json`. Location is part of the existing note endpoints.
+
+| Endpoint | Success response |
+| --- | --- |
+| `GET /notes` | `200` with `{ "notes": [...] }` for the authenticated user |
+| `GET /notes/:id` | `200` with `{ "note": {...} }` |
+| `POST /notes` | `201` with `{ "message": "Note created successfully.", "note": {...} }` |
+| `PUT /notes/:id` | `200` with `{ "message": "Note updated successfully.", "note": {...} }` |
+| `DELETE /notes/:id` | `200` with `{ "message": "Note deleted successfully." }` |
+
+Each note keeps its existing fields and includes `"location": null` or an object with numeric `latitude` and `longitude` and a string or null `address`. The database storage columns and attachment bytes stay out of note responses.
 
 | Request value | Create | Update |
 | --- | --- | --- |
@@ -60,17 +70,68 @@ The existing note endpoints will eventually return `"location": null` for notes 
 | Valid location object | Save location | Replace location |
 | Invalid location object | HTTP 400 | HTTP 400 |
 
+Both writes require a non-blank title of at most 255 characters after trimming and non-blank content. Send both fields on every PUT, including to remove a location. Omitting `address` from a supplied location object stores null, including when replacing a previously saved address.
+
+**Create with a location using `POST /notes`**
+
+```json
+{"title":"Trip","content":"Meet at the station","location":{"latitude":52.2297,"longitude":21.0122,"address":"Warsaw, Poland"}}
+```
+
+**Replace the coordinates using `PUT /notes/42`**
+
+```json
+{"title":"Trip","content":"Updated meeting point","location":{"latitude":52.23,"longitude":21.01}}
+```
+
+**Remove the location using `PUT /notes/42`**
+
+```json
+{"title":"Trip","content":"Meeting point to be arranged","location":null}
+```
+
+**Update from an older client using `PUT /notes/42`**
+
+```json
+{"title":"Trip","content":"Text-only edit"}
+```
+
+**Example `201` response**
+
+```json
+{
+  "message": "Note created successfully.",
+  "note": {
+    "id": 42,
+    "user_id": 1,
+    "title": "Trip",
+    "content": "Meet at the station",
+    "created_at": "2026-01-01T10:00:00.000Z",
+    "updated_at": "2026-01-01T10:00:00.000Z",
+    "location": { "latitude": 52.2297, "longitude": 21.0122, "address": "Warsaw, Poland" }
+  }
+}
+```
+
+**Example `400` response**
+
+```json
+{"error":"Latitude must be a finite number between -90 and 90."}
+```
+
+A missing JWT returns `401`. An invalid or expired JWT returns `403`. An existing note owned by another user returns `403` on note reads, updates and deletions. The photo endpoints continue concealing cross-owner resources with `404`. A syntactically valid but nonexistent note returns `404`, including if it disappears before a write completes. Note IDs must be positive decimal integers from `1` to `2147483647` without leading zeroes, signs, whitespace or other characters. Invalid IDs and malformed JSON return `400`. Unexpected note errors return a generic `500` and log the failed operation without submitted values.
+
 ### Location model and validation
 
 `validateNoteLocation` preserves `undefined` and `null` as distinct values. For objects, it requires finite numeric coordinates in range and normalises an omitted address to null. Addresses use migration 002's exact Unicode whitespace set. The validator rejects empty or whitespace-only addresses, NUL characters, unpaired UTF-16 surrogates and strings longer than 500 Unicode code points. A supplementary character counts once. Valid address text, including leading and trailing spaces, is preserved. Invalid values raise `NoteLocationValidationError` with code `INVALID_NOTE_LOCATION` and messages that omit submitted values.
 
 `NoteModel` returns the nested `location` field, including for notes created before migration 002. It preserves the existing response fields and keeps the storage columns private. Creation and update store text and location together in one parameterised statement. An update that omits location leaves those columns out of the statement, so a concurrent text edit cannot overwrite a location update. The existing ownership filters and photo behaviour are preserved.
 
-Older clients can keep sending text-only requests. Existing HTTP note responses can include the nested field after migration 002, but the controllers still ignore incoming location fields. Task 3 must pass the request value into the model, distinguish omission from explicit null, map validation errors to HTTP 400 and verify the resulting route contract. The startup check still requires only migration 001. Apply migration 002 to any local database used by the updated model and keep this intermediate build off production.
+The controller passes the supplied location directly to the model and maps only `NoteLocationValidationError` to HTTP 400. Additional properties inside a location object are ignored. The model persists and returns only `latitude`, `longitude` and `address` from that object. Older clients can keep sending text-only requests, and their updates preserve any saved location.
 
 ### Production prerequisites
 
-Confirm a current restorable database backup, the 001 migration record, the attachment table and a role authorised to alter `notes` and write the tracking record. Schedule the manual run for a low-traffic window because the table alteration and constraint validation can briefly block note traffic. Run the migration using `psql -X -v ON_ERROR_STOP=1`, then verify both migration records and the new schema, compare existing user, note and photo data, and smoke-test the current API. The current API startup check continues to require only migration 001. Apply and verify 002 before deploying a location-aware API. An API rollback can leave the additive columns in place to preserve any saved locations.
+Confirm a current restorable database backup, the 001 migration record, the attachment table and a role authorised to alter `notes` and write the tracking record. Schedule the manual run for a low-traffic window because the table alteration and constraint validation can briefly block note traffic. Run the migration using `psql -X -v ON_ERROR_STOP=1`, then verify both migration records and the new schema, compare existing user, note and photo data, and smoke-test the current API. The API startup check still requires only migration 001, although the note model needs migration 002. Apply and verify 002 before using the location endpoints locally. Production rollout remains pending the Task 4 startup guard and final backend review. An API rollback can leave the additive columns in place to preserve any saved locations.
 
 ## Test on disposable PostgreSQL
 
@@ -102,11 +163,11 @@ try {
 
 The photo suite checks legacy row preservation, byte-for-byte import, nullable MIME values, timestamp fallbacks, repeated execution, direct attachment deletion and cascading deletion. The location suite checks preservation, valid and invalid locations, repeated execution, the prerequisite and transaction rollback. Its two deliberate migration failures print errors while the suite itself must exit successfully.
 
-Both SQL suites passed on local PostgreSQL 18.7 using Docker Desktop and the `desktop-linux` context. The photo suite and the location suite each exited with status 0. The location prerequisites and rollback checks observed the two expected SQL failures. The container was removed after the runs.
+Both unchanged SQL suites passed again during Task 3 on local PostgreSQL 18.7 using Docker Desktop and the `desktop-linux` context. The photo suite and the location suite each exited with status 0. The location prerequisites and rollback checks observed the two expected SQL failures. The container was removed after the runs.
 
 ## Test the backend
 
-Install the API's existing dependencies, then run the following PowerShell commands from the repository root. The validation suite runs without database access. Each integration suite uses a fresh database and the explicit test port below. The photo endpoint suite mounts the note routes on local Express. The server regression suite launches the server entry point from an empty temporary directory.
+Install the API's existing dependencies, then run the following PowerShell commands from the repository root. The validation suite runs without database access. Each integration suite uses a fresh database and the explicit test port below. The photo and location route suites mount the production note routes in local Express servers bound to loopback. The server regression suite launches the server entry point from an empty temporary directory and sets `QUICKNOTE_BIND_HOST=127.0.0.1`. Leaving `QUICKNOTE_BIND_HOST` unset preserves the existing runtime bind behaviour.
 
 ```powershell
 $quickNotePg = docker --context desktop-linux run --detach --rm --pull never --publish '127.0.0.1::5432' --env POSTGRES_PASSWORD=quicknote_test --env POSTGRES_DB=quicknote_photo_model_test postgres:18
@@ -122,11 +183,11 @@ try {
     $env:QUICKNOTE_TEST_PG_PORT = $Matches[1]
     Write-Output "Verified PostgreSQL binding $quickNoteBinding"
     docker --context desktop-linux exec $quickNotePg postgres --version
-    foreach ($quickNoteDatabase in @('quicknote_photo_api_test', 'quicknote_server_test', 'quicknote_location_model_test')) {
+    foreach ($quickNoteDatabase in @('quicknote_photo_api_test', 'quicknote_server_test', 'quicknote_location_model_test', 'quicknote_location_api_test')) {
         docker --context desktop-linux exec $quickNotePg createdb -h 127.0.0.1 -U postgres $quickNoteDatabase
         if ($LASTEXITCODE -ne 0) { throw "Could not create disposable database $quickNoteDatabase" }
     }
-    node --test api/test/noteLocation.test.js api/test/noteLocationModel.test.js api/test/notePhotoModel.test.js api/test/notePhotoRoutes.test.js api/test/serverRegression.test.js
+    node --test api/test/noteLocation.test.js api/test/noteLocationModel.test.js api/test/noteLocationRoutes.test.js api/test/notePhotoModel.test.js api/test/notePhotoRoutes.test.js api/test/serverRegression.test.js
     if ($LASTEXITCODE -ne 0) { throw 'Node.js tests failed' }
 } finally {
     Remove-Item Env:QUICKNOTE_TEST_PG_PORT -ErrorAction SilentlyContinue
@@ -137,4 +198,4 @@ try {
 }
 ```
 
-Task 2 verification on PostgreSQL 18.7 and Node.js 24.11.1 passed all 31 Node.js tests, with zero failures and zero skips. This includes seven validation tests, six location model tests, four photo model tests, eight photo route tests and six server regression tests. The Node.js database binding was verified as loopback-only and the disposable container was removed. Both unchanged SQL migration suites also passed again in separate clean databases in a network-isolated PostgreSQL 18.7 container.
+Task 3 verification on PostgreSQL 18.7 and Node.js 24.11.1 passed all 41 Node.js tests with zero failures, cancellations or skips. This includes seven validation, six location model, ten location route, four photo model, eight photo route and six actual-server regression tests. The restart test confirmed that the saved location and new attachment survived, the deleted migrated attachment stayed deleted and the health endpoint responded. The PostgreSQL port was verified as loopback-only, and the disposable Node.js test container was removed.

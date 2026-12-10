@@ -59,6 +59,7 @@ function launchServer() {
       DATABASE_URL: databaseUrl,
       JWT_SECRET: 'quicknote-server-regression-test-key',
       PORT: '0',
+      QUICKNOTE_BIND_HOST: '127.0.0.1',
       NODE_ENV: 'test'
     },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -179,8 +180,16 @@ test('note CRUD, singular photo lifecycle and plural photo routes work on the re
     data: { title: 'Edited title', content: 'Edited content', location: { latitude: 0, longitude: 0 } }
   });
   assert.equal(edited.note.title, 'Edited title');
-  assert.equal(edited.note.location, null);
-  assert.equal((await json(path, 200, { token: ownerToken })).note.content, 'Edited content');
+  const location = { latitude: 0, longitude: 0, address: null };
+  assert.deepEqual(edited.note.location, location);
+  const updated = (await json(path, 200, { token: ownerToken })).note;
+  assert.equal(updated.content, 'Edited content');
+  assert.deepEqual(updated.location, location);
+  const textOnly = await json(path, 200, {
+    method: 'PUT', token: ownerToken, data: { title: 'Old client', content: 'Text-only edit' }
+  });
+  assert.equal(textOnly.note.content, 'Text-only edit');
+  assert.deepEqual(textOnly.note.location, location);
   assert.ok((await json('/notes', 200, { token: ownerToken })).notes.some(({ id }) => id === note.id));
   await json(path, 403, { token: otherToken });
 
@@ -224,16 +233,22 @@ test('concurrent legacy and plural requests leave only the serialized outcomes',
   await expectPhoto(`${path}/photos/${added.id}`, jpeg, 'image/jpeg');
 });
 
-test('restart preserves new attachments and does not restore a deleted migrated photo', async () => {
+test('restart preserves a saved location and new attachments without restoring a deleted photo', async () => {
   const path = `/notes/${migratedNoteId}`;
   await expectPhoto(`${path}/photo`, png, 'image/png');
   const { photos: [migrated] } = await json(`${path}/photos`, 200, { token: ownerToken });
   await expectPhoto(`${path}/photos/${migrated.id}`, png, 'image/png');
   await json(`${path}/photos/${migrated.id}`, 200, { method: 'DELETE', token: ownerToken });
   const kept = await addPhoto(path, jpeg, 'image/jpeg');
+  const location = { latitude: 38.7223, longitude: -9.1393, address: 'Praça do Comércio, Lisboa' };
+  const saved = await json(path, 200, {
+    method: 'PUT', token: ownerToken, data: { title: 'Located note', content: 'Saved before restart', location }
+  });
+  assert.deepEqual(saved.note.location, location);
   await stopServer();
   await startServer();
-  await json('/health', 200);
+  assert.equal((await json('/health', 200)).status, 'ok');
+  assert.deepEqual((await json(path, 200, { token: ownerToken })).note, saved.note);
   assert.deepEqual((await json(`${path}/photos`, 200, { token: ownerToken })).photos, [kept]);
   await json(`${path}/photos/${migrated.id}`, 404, { token: ownerToken });
   await expectPhoto(`${path}/photo`, jpeg, 'image/jpeg');
