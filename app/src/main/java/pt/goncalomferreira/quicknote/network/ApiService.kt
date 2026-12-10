@@ -13,6 +13,7 @@ import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Part
 import retrofit2.http.Path
+import retrofit2.http.Streaming
 
 interface ApiService {
 
@@ -84,5 +85,35 @@ interface ApiService {
     suspend fun deleteNotePhoto(
         @Header("Authorization") token: String,
         @Path("id") id: Long
+    ): Response<MessageResponse>
+
+    @GET("notes/{id}/photos")
+    suspend fun getNotePhotos(
+        @Header("Authorization") token: String,
+        @Path("id") id: Long
+    ): Response<PhotosResponse>
+
+    /** Create the file part with MultipartBody.Part.createFormData("photo", filename, body). */
+    @Multipart
+    @POST("notes/{id}/photos")
+    suspend fun uploadNoteAttachment(
+        @Header("Authorization") token: String,
+        @Path("id") id: Long,
+        @Part photo: MultipartBody.Part
+    ): Response<PhotoUploadResponse>
+
+    @Streaming
+    @GET("notes/{id}/photos/{photoId}")
+    suspend fun getNoteAttachment(
+        @Header("Authorization") token: String,
+        @Path("id") id: Long,
+        @Path("photoId") photoId: String
+    ): Response<ResponseBody>
+
+    @DELETE("notes/{id}/photos/{photoId}")
+    suspend fun deleteNoteAttachment(
+        @Header("Authorization") token: String,
+        @Path("id") id: Long,
+        @Path("photoId") photoId: String
     ): Response<MessageResponse>
 }
