@@ -1,5 +1,7 @@
 package pt.goncalomferreira.quicknote
 
+import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Rect
 import android.text.InputType
 import android.view.ContextThemeWrapper
@@ -11,17 +13,25 @@ import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
+import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.widget.NestedScrollView
+import androidx.lifecycle.ViewModelProvider
+import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.button.MaterialButton
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
+import pt.goncalomferreira.quicknote.attachments.PhotoViewerDialogFragment
+import pt.goncalomferreira.quicknote.auth.SessionManager
 import pt.goncalomferreira.quicknote.model.Note
+import java.io.File
 
 @RunWith(AndroidJUnit4::class)
 class NoteEditorLayoutTest {
@@ -39,6 +49,86 @@ class NoteEditorLayoutTest {
                 val tint = checkNotNull(button.iconTint)
                 assertEquals(expected, tint.getColorForState(button.drawableState, tint.defaultColor))
             }
+        }
+    }
+
+    @Test
+    fun refreshTextFollowsAttachmentActionColours() = onMain {
+        val root = inflater().inflate(R.layout.activity_note_edit, null)
+        val refresh = root.findViewById<MaterialButton>(R.id.attachmentRefresh)
+        for ((enabled, colour) in listOf(
+            true to R.color.quicknote_green_action,
+            false to R.color.quicknote_text_secondary,
+            true to R.color.quicknote_green_action
+        )) {
+            refresh.isEnabled = enabled
+            assertEquals(ContextCompat.getColor(root.context, colour), refresh.currentTextColor)
+        }
+    }
+
+    @Test
+    fun viewerRecreationRetainsDraftAndDismissalRestoresEditorActions() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val app = instrumentation.targetContext
+        val prefs = app.getSharedPreferences("quicknote_session", Context.MODE_PRIVATE)
+        check(!prefs.contains("jwt_token") && !prefs.contains("user_email"))
+        val session = SessionManager(app)
+        val image = File.createTempFile("viewer-recreation-", ".png", app.cacheDir)
+        try {
+            val bitmap = Bitmap.createBitmap(32, 24, Bitmap.Config.ARGB_8888)
+            try {
+                image.outputStream().use { assertTrue(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            } finally {
+                bitmap.recycle()
+            }
+            session.saveUserEmail("viewer-recreation@example.invalid")
+            session.saveToken("synthetic-local-only")
+            ActivityScenario.launch(NoteEditActivity::class.java).use { scenario ->
+                lateinit var attachments: NoteAttachmentViewModel
+                scenario.onActivity { activity ->
+                    attachments = ViewModelProvider(activity)[NoteAttachmentViewModel::class.java]
+                    activity.findViewById<EditText>(R.id.editTextTitulo).setText("Synthetic viewer draft")
+                    activity.findViewById<EditText>(R.id.editTextConteudo).setText("Pending content")
+                }
+                val second = runBlocking {
+                    attachments.addPendingAttachment(image, "image/png")
+                    attachments.addPendingAttachment(image, "image/png")
+                }
+                val snapshot = attachments.state.value
+                instrumentation.waitForIdleSync()
+                scenario.onActivity { activity ->
+                    val manager = activity.supportFragmentManager
+                    val strip = activity.findViewById<LinearLayout>(R.id.attachmentStrip)
+                    val thumb = strip.getChildAt(1).findViewById<View>(R.id.attachmentThumbnail)
+                    assertTrue(thumb.performClick())
+                    thumb.performClick()
+                    assertEquals(1, manager.fragments.count { it.tag == PhotoViewerDialogFragment.TAG })
+                    assertEquals("local:${second.localId}", activity.photoViewerForDialog?.state?.value?.currentKey)
+                }
+                scenario.recreate()
+                scenario.onActivity { activity ->
+                    val fragment = activity.supportFragmentManager
+                        .findFragmentByTag(PhotoViewerDialogFragment.TAG) as PhotoViewerDialogFragment
+                    val window = checkNotNull(fragment.requireDialog().window)
+                    assertFalse(WindowCompat.getInsetsController(window, window.decorView).isAppearanceLightStatusBars)
+                    assertEquals("local:${second.localId}", activity.photoViewerForDialog?.state?.value?.currentKey)
+                    assertFalse(activity.findViewById<View>(R.id.buttonCamera).isEnabled)
+                    fragment.requireView().findViewById<View>(R.id.photoViewerClose).performClick()
+                    assertTrue(activity.findViewById<View>(R.id.buttonCamera).isEnabled)
+                    assertTrue(activity.findViewById<View>(R.id.buttonGallery).isEnabled)
+                    assertTrue(WindowCompat.getInsetsController(
+                        activity.window, activity.window.decorView
+                    ).isAppearanceLightStatusBars)
+                    assertEquals("Synthetic viewer draft",
+                        activity.findViewById<EditText>(R.id.editTextTitulo).text.toString())
+                    assertEquals("Pending content",
+                        activity.findViewById<EditText>(R.id.editTextConteudo).text.toString())
+                    assertEquals(snapshot, attachments.state.value)
+                }
+            }
+        } finally {
+            session.clearSession()
+            image.delete()
         }
     }
 

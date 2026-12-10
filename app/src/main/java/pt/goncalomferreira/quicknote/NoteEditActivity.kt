@@ -5,6 +5,7 @@ import android.content.Intent
 import android.content.res.Resources
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -18,6 +19,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -176,7 +178,7 @@ class NoteEditActivity : AppCompatActivity() {
         })[PhotoViewerViewModel::class.java]
 
         textInitialized = savedInstanceState?.getBoolean("textInitialized") ?: false
-        enableEdgeToEdge()
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
         setContentView(R.layout.activity_note_edit)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { view, insets ->
             applyNoteEditorInsets(view, insets)
@@ -407,7 +409,12 @@ class NoteEditActivity : AppCompatActivity() {
 
     internal fun closePhotoViewer() {
         photoViewerForDialog?.close()
-        if (::editor.isInitialized) editor.endPhotoViewing()
+        if (::editor.isInitialized) {
+            editor.endPhotoViewing()
+            if (::buttonCamera.isInitialized && !isFinishing) {
+                render(editor.state.value, editor.attachments.state.value)
+            }
+        }
     }
 
     internal fun observePhotoViewerAccess(onChanged: () -> Unit): () -> Unit =

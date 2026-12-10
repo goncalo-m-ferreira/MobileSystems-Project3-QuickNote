@@ -19,12 +19,16 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.viewpager2.widget.ViewPager2
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.ResponseBody
 import okio.Buffer
@@ -45,6 +49,7 @@ import pt.goncalomferreira.quicknote.network.PhotosResponse
 import retrofit2.Call
 import retrofit2.Callback
 import retrofit2.Response
+import retrofit2.Retrofit
 import java.io.File
 import java.io.IOException
 import java.lang.reflect.Proxy
@@ -446,6 +451,48 @@ class PhotoViewerViewModelTest {
         } finally {
             waitingForCancel.release()
         }
+    }
+
+    @Test
+    fun cancellingLoaderCancelsOkHttpAfterStreamingHeaders() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val bodyClosed = AtomicBoolean()
+        val cancelledDuringRead = AtomicBoolean()
+        val bytes = png.readBytes()
+        // The interceptor supplies headers and a blocked body without opening a network connection.
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val call = chain.call()
+            okhttp3.Response.Builder()
+                .request(chain.request())
+                .protocol(Protocol.HTTP_1_1)
+                .code(200)
+                .message("OK")
+                .body(trackedBody(bytes, bodyClosed) {
+                    entered.complete(Unit)
+                    val deadline = SystemClock.uptimeMillis() + 8_000
+                    while (!call.isCanceled() && SystemClock.uptimeMillis() < deadline) {
+                        SystemClock.sleep(10)
+                    }
+                    cancelledDuringRead.set(call.isCanceled())
+                    throw IOException("Controlled response stopped")
+                })
+                .build()
+        }.build()
+        val streamingApi = Retrofit.Builder()
+            .baseUrl("https://viewer-test.example.invalid/")
+            .client(client)
+            .build()
+            .create(ApiService::class.java)
+        val job = launch {
+            PhotoViewerImageLoader(streamingApi, cache).load(PhotoViewerSource.Remote(BIG_ID), NOTE_ID, TOKEN)
+        }
+        withTimeout(5_000) {
+            entered.await()
+            job.cancelAndJoin()
+        }
+        assertTrue(cancelledDuringRead.get())
+        assertTrue(bodyClosed.get())
+        assertNoScratch()
     }
 
     private fun doubleTap(image: ZoomableImageView) {

@@ -50,11 +50,11 @@ Remote bytes come from the authenticated plural endpoint. The loader decodes the
 
 The viewer serialises loads and retains only the current decoded bitmap. Selection, retry and close cancel obsolete work, and cancelled results cannot replace the selected photo. Its observable state contains keys, position and load status. The selected key, editor session ID and bound note ID are the only saved values. A ViewModel survives configuration changes. If process death replaces the editor session, the viewer rejects the old selection. Missing files in a live session surface a recoverable load error.
 
-Bind one viewer ViewModel to the existing editor attachment ViewModel. Supply a current account and bearer header through an application-scoped session accessor. The viewer checks the live editor session, account and bound note before a request, after loading and before returning a bitmap. The UI should call `validateSession()` when resumed and obtain the visible image through `bitmapFor(key)`. Clear the image when the selection or access changes and drop view references when the viewer closes.
+The Activity-scoped viewer ViewModel uses the editor attachment session and an application-scoped account accessor. It checks the account, bearer session and bound note before a request, after loading and before returning a bitmap. The dialog revalidates access when it resumes and obtains the visible image through `bitmapFor(key)`. It clears the image on selection or access changes and releases its view references on close.
 
 ### Viewer interface and gestures
 
-Tapping a visible thumbnail opens a full-screen DialogFragment at that exact stable key. The close button and system Back return to the same editor with its title, content and pending attachment changes intact. The editor operation gate rejects repeat opens and blocks camera, gallery, save and attachment mutations while the viewer is open. The dialog keeps controls inside system bar and display cut-out insets.
+Tapping a visible thumbnail opens a full-screen DialogFragment at that exact stable key. The close button and system Back return to the same editor with its title, content and pending attachment changes intact. The editor operation gate rejects repeat opens and blocks camera, gallery, save and attachment mutations while the viewer is open. The dialog keeps controls inside system bar and display cut-out insets. It uses white status bar indicators in its own black window. The editor explicitly requests dark indicators against its fixed light background. Dismissal releases the operation lock and immediately refreshes the editor controls, including when the Activity has been recreated.
 
 ViewPager2 renders a fixed snapshot of the editor collection. The selected key in the Activity-scoped ViewModel determines the page. Pager callbacks only select a different key, and the previous and next controls stop at the ends. Offscreen pages hold no full-size bitmap. Selection changes, view recycling, stopping and view destruction drop the view's bitmap references. Actual dismissal also clears the ViewModel's bitmap and cancels its request. The Activity-scoped ViewModel retains the selected key across rotation. The replacement dialog view restores that page and resets zoom to fit.
 
@@ -64,16 +64,35 @@ Session preference changes and note-state changes revalidate access in the visib
 
 ViewPager2 is explicitly declared as `androidx.viewpager2:viewpager2:1.1.0` in the version catalogue. Gradle `dependencyInsight` confirmed 1.1.0 on both debug compile and runtime classpaths. The existing RecyclerView version remains 1.4.0. Zoom uses the Android framework gesture detectors.
 
-### Task 3 physical-device checklist
+### Pixel 7a manual results
 
-- Tap the first, middle and last remote and pending thumbnails. Include a note with one photo and a photo marked for deletion. Check the counter, available arrows and exact starting photo. Close with the button and system Back and confirm the draft text, pending additions and pending deletions remain.
-- Swipe both directions at fit scale. Pinch and double-tap near the edge, pan in both axes while zoomed, and check that dragging does not page. Use the arrows while zoomed, then confirm the next photo starts fitted. Repeat in portrait and landscape with wide and tall images.
-- Rotate during an image load and while zoomed. Verify the selected photo remains, zoom returns to fit and the viewer is still the only dialog. Check the close button and arrows around the cut-out and with gesture navigation.
-- With an isolated backend, try a stalled download and page away or close. Check that the next image can load. Try a missing photo, invalid image and failed connection, then verify Retry, session expiry and that no stale image remains visible.
+All 47 photo viewer checks were reported as passed on the Pixel 7a using wireless debugging.
+
+| Area | Passed |
+| --- | ---: |
+| Existing and pending photographs | 8/8 |
+| Navigation | 6/6 |
+| Zoom and gestures | 10/10 |
+| Lifecycle and orientation | 9/9 |
+| Saving and regression | 8/8 |
+| Network error handling | 6/6 |
+| Total | 47/47 |
+
+The device opened the correct remote or pending photo, paged in both directions without wrapping, and handled pinch, double-tap and panning without accidental paging. Changing pages or rotating reset zoom. Physical rotation kept the selected photo, and backgrounding, resuming, Close and Android Back preserved the editor draft. Mixed remote and pending photos, pending deletion and Undo, saving and reopening, and test note deletion all worked.
+
+### Network error evidence
+
+The disconnected-device screenshot shows an editor metadata failure. The editor retains the note text, marks the count unavailable, disables Camera and Gallery, and offers Refresh attachments. Refresh uses the existing green action colour when enabled and the subdued colour when disabled. This screenshot does not exercise a failed individual download.
+
+A selected photo download failure clears the previous image and offers Retry for that photo. Synthetic viewer tests verify the error, retry, rapid navigation, dismissal, body closure and scratch-file removal. A controlled streaming interceptor exercises Retrofit and OkHttp cancellation after headers arrive without opening a socket. Transport-level behaviour on a real stalled connection remains unverified. The new status bar contrast and refresh colours have automated coverage and await a physical-device recheck.
+
+Image preparation remains limited to 1,024 pixels on the longest side at JPEG quality 80. The viewer can display stored images up to 2,048 pixels without upscaling during decoding.
 
 ## Regression results
 
-The viewer UI passed `assembleDebug` and all 54 connected tests on the API 35 emulator only. The JVM test task had no sources. Seven added tests cover exact thumbnail selection, pager and button navigation, the counter and boundaries, loading and retry feedback, image reference clearing, the editor operation gate, and fit, zoom, panning and pointer changes. A retained-selection test recreates the dialog content with the same ViewModel. The stream tests use a synthetic response that blocks until `Call.cancel()`, covering rapid paging, closing during a read and scratch-file cleanup. Cancellation over a real stalled socket and the physical-device gestures and window behaviour remain manual checks.
+The final viewer review passed `assembleDebug` and all 57 connected tests on the API 35 emulator only, with zero failures and zero skips. `testDebugUnitTest` completed with no JVM sources, and `git diff --check` passed. Three added tests cover enabled and disabled Refresh colours, actual Activity and DialogFragment recreation with synthetic pending photos, and cancellation of a controlled OkHttp stream. The recreation test verifies the exact selected photo, duplicate-dialog rejection, draft preservation, contrasting status bar settings and immediate restoration of Camera and Gallery on close.
+
+The viewer UI passed `assembleDebug` and all 54 connected tests on the API 35 emulator only. The JVM test task had no sources. Seven added tests cover exact thumbnail selection, pager and button navigation, the counter and boundaries, loading and retry feedback, image reference clearing, the editor operation gate, and fit, zoom, panning and pointer changes. A retained-selection test recreates the dialog content with the same ViewModel. The stream tests use a synthetic response that blocks until `Call.cancel()`, covering rapid paging, closing during a read and scratch-file cleanup. The subsequent Pixel 7a pass is recorded above.
 
 The viewer foundation debug build succeeded and all 47 connected tests passed on the API 35 emulator only. Seven new tests cover source ordering, large string IDs, navigation, local and streamed decoding, missing and invalid files, retry, cancellation and scratch cleanup, session restoration and isolation. The existing 40 tests also passed. The JVM test task had no sources.
 
