@@ -138,11 +138,7 @@ class NoteEditActivity : AppCompatActivity() {
         enableEdgeToEdge()
         setContentView(R.layout.activity_note_edit)
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { view, insets ->
-            val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val density = resources.displayMetrics.density
-            val horizontal = (20 * density).toInt()
-            val vertical = (16 * density).toInt()
-            view.setPadding(bars.left + horizontal, bars.top + vertical, bars.right + horizontal, bars.bottom + vertical)
+            applyNoteEditorInsets(view, insets)
             insets
         }
 
@@ -167,7 +163,7 @@ class NoteEditActivity : AppCompatActivity() {
                 .setMessage(R.string.delete_note_confirmation)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.delete_note) { _, _ -> editor.deleteNote() }
-                .show()
+                .showWithEditorColours()
         }
 
         lifecycleScope.launch {
@@ -269,7 +265,7 @@ class NoteEditActivity : AppCompatActivity() {
         val authRequired = note.notice == EditorNotice.AUTHENTICATION ||
             attachmentProblem?.kind == AttachmentProblemKind.AUTHENTICATION
         refreshButton.isVisible = authRequired || (photos.remoteNoteId != null &&
-            (photos.loadProblem != null || attachmentProblem?.kind == AttachmentProblemKind.NOT_FOUND ||
+            (photos.loadProblem != null || attachmentProblem?.kind in setOf(AttachmentProblemKind.NOT_FOUND, AttachmentProblemKind.LIMIT_REACHED) ||
                 uncertain || thumbnailRefreshNeeded))
         refreshButton.isEnabled = !note.busy && !note.capturePending && !photos.isBusy
         refreshButton.setText(if (authRequired) R.string.login_button else R.string.attachment_refresh)
@@ -303,9 +299,10 @@ class NoteEditActivity : AppCompatActivity() {
         }
         if (note.creationUncertain && !note.busy) status += getString(R.string.note_create_uncertain)
         note.notice?.takeUnless { it == EditorNotice.CREATE_UNCERTAIN }?.let { status += getString(noticeMessage(it)) }
+        if (!uncertain && photos.effectiveCount >= 10) status += getString(R.string.attachment_capacity_reached)
+        if (note.busy || photos.isBusy) status.add(0, getString(R.string.attachment_working))
         if (status.isEmpty()) {
-            if (note.busy || photos.isBusy) status += getString(R.string.attachment_working)
-            else if (rows.isEmpty()) status += getString(R.string.attachment_empty)
+            if (rows.isEmpty()) status += getString(R.string.attachment_empty)
         }
         findViewById<TextView>(R.id.attachmentStatus).apply {
             isVisible = status.isNotEmpty()
@@ -400,7 +397,7 @@ class NoteEditActivity : AppCompatActivity() {
             .setMessage(R.string.attachment_retry_confirmation)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.attachment_retry) { _, _ -> editor.approveUploadRetry(localId) }
-            .show()
+            .showWithEditorColours()
     }
 
     private fun requestLeave(signIn: Boolean = false) {
@@ -412,7 +409,10 @@ class NoteEditActivity : AppCompatActivity() {
             return
         }
         val leave = { if (signIn) redirectToLogin() else finish() }
-        if (photos.pendingUploads.isEmpty() && photos.pendingDeletions.isEmpty() && !note.creationUncertain) {
+        val textChanged = note.hasUnsavedText(editTextTitulo.text.toString(), editTextConteudo.text.toString())
+        if (!textChanged && photos.pendingUploads.isEmpty() && photos.pendingDeletions.isEmpty() &&
+            !note.creationUncertain
+        ) {
             leave()
         } else {
             AlertDialog.Builder(this)
@@ -420,8 +420,15 @@ class NoteEditActivity : AppCompatActivity() {
                 .setMessage(R.string.attachment_discard_confirmation)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.attachment_discard) { _, _ -> leave() }
-                .show()
+                .showWithEditorColours()
         }
+    }
+
+    private fun AlertDialog.Builder.showWithEditorColours() {
+        val dialog = show()
+        val colour = ContextCompat.getColor(this@NoteEditActivity, R.color.quicknote_green_action)
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colour)
+        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colour)
     }
 
     private fun attachmentMessage(problem: AttachmentProblem, loadingList: Boolean): String = getString(when (problem.kind) {
@@ -572,4 +579,14 @@ class NoteEditActivity : AppCompatActivity() {
         speechRecognizer?.destroy()
         speechRecognizer = null
     }
+}
+
+internal fun applyNoteEditorInsets(view: View, insets: WindowInsetsCompat) {
+    val safeArea = insets.getInsets(
+        WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
+    )
+    val density = view.resources.displayMetrics.density
+    val horizontal = (20 * density).toInt()
+    val vertical = ((if (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0) 8 else 16) * density).toInt()
+    view.setPadding(safeArea.left + horizontal, safeArea.top + vertical, safeArea.right + horizontal, safeArea.bottom + vertical)
 }

@@ -172,6 +172,27 @@ class NoteEditorViewModelTest {
     }
 
     @Test
+    fun successfulRefreshClearsRecoveredLimitErrorWithoutDroppingPendingUpload() = runBlocking {
+        val editor = editor()
+        val pending = editor.attachments.addPendingAttachment(source, "image/jpeg")
+        api.uploadFailure = {
+            api.photos = (0 until 10).map { ApiPhoto("${9007199254740993L + it}", REMOTE_ID, null, it, api.updatedAt) }
+            409
+        }
+        withContext(Dispatchers.Main) { checkNotNull(editor.save("Title", "Content")) }.join()
+        assertEquals(AttachmentProblemKind.LIMIT_REACHED, editor.state.value.attachmentProblem?.kind)
+        assertEquals(AttachmentProblemKind.LIMIT_REACHED, editor.attachments.state.value.pendingUploads.single().problem?.kind)
+
+        api.photos = api.photos.dropLast(1)
+        withContext(Dispatchers.Main) { checkNotNull(editor.refreshAttachments()) }.join()
+        assertNull(editor.state.value.attachmentProblem)
+        assertNull(editor.attachments.state.value.pendingUploads.single().problem)
+        assertEquals(pending.localId, editor.attachments.state.value.pendingUploads.single().localId)
+        assertTrue(pending.file.exists())
+        assertEquals(1, events.count { it == "upload" })
+    }
+
+    @Test
     fun metadataFailureAndCapacityDisableCaptureWithoutTreatingTheNoteAsEmpty() = runBlocking {
         dao.note = Note(id = LOCAL_ID, title = "Title", content = "Content", remoteId = REMOTE_ID, ownerEmail = OWNER)
         api.listStatus = 404

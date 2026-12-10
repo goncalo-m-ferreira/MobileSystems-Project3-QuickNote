@@ -46,7 +46,10 @@ internal data class NoteEditorState(
     val syncResult: AttachmentSyncResult? = null,
     val creationUncertain: Boolean = false,
     val exit: EditorExit? = null
-)
+) {
+    fun hasUnsavedText(title: String, content: String): Boolean =
+        title.trim() != note?.title.orEmpty().trim() || content.trim() != note?.content.orEmpty().trim()
+}
 
 internal class NoteEditorViewModel(
     private val saved: SavedStateHandle,
@@ -159,15 +162,13 @@ internal class NoteEditorViewModel(
     fun refreshAttachments() = runOperation {
         val token = requireToken() ?: return@runOperation
         val problem = attachments.loadRemoteAttachments(ownerEmail, token)
-        if (problem == null && !hasPendingAttachments()) {
-            mutableState.value = state.value.copy(attachmentProblem = null, syncResult = null)
-        }
+        if (problem == null) reconcileAttachmentStatus()
     }
 
     fun removePending(localId: String) = runOperation {
         if (requireToken() != null) {
             attachments.removePendingAttachment(localId)
-            mutableState.value = state.value.copy(attachmentProblem = null, syncResult = null)
+            reconcileAttachmentStatus()
         }
     }
 
@@ -178,7 +179,10 @@ internal class NoteEditorViewModel(
     fun undoDeletion(photoId: String) = runOperation {
         if (requireToken() == null) return@runOperation
         if (attachments.state.value.effectiveCount >= 10) showNotice(EditorNotice.ATTACHMENT_LIMIT)
-        else attachments.undoDeletion(photoId)
+        else {
+            attachments.undoDeletion(photoId)
+            reconcileAttachmentStatus()
+        }
     }
 
     fun approveUploadRetry(localId: String) = runOperation {
@@ -328,6 +332,14 @@ internal class NoteEditorViewModel(
                 mutableState.value = state.value.copy(busy = false)
             }
         }
+    }
+
+    private fun reconcileAttachmentStatus() {
+        val current = state.value
+        mutableState.value = current.copy(
+            attachmentProblem = null,
+            syncResult = current.syncResult.takeIf { hasPendingAttachments() }
+        )
     }
 
     private fun hasPendingAttachments(): Boolean = attachments.state.value.let {

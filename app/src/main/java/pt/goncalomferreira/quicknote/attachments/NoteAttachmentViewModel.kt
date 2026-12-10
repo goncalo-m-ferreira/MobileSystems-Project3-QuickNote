@@ -183,6 +183,11 @@ class NoteAttachmentViewModel(
                     val remainingDeletes = current.pendingDeletions.intersect(photos.map { it.id }.toSet())
                     mutableState.value = current.copy(
                         remotePhotos = photos.sortedBy { it.sortOrder },
+                        pendingUploads = current.pendingUploads.map { pending ->
+                            if (photos.size < MAX_ATTACHMENTS &&
+                                pending.problem?.kind == AttachmentProblemKind.LIMIT_REACHED
+                            ) pending.copy(problem = null) else pending
+                        },
                         pendingDeletions = remainingDeletes,
                         deletionProblems = current.deletionProblems.filterKeys { it in remainingDeletes },
                         metadataLoaded = true,

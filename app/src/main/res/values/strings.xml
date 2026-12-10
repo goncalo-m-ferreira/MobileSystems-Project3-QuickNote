@@ -113,7 +113,8 @@
     <string name="attachment_retry_title">Retry this upload?</string>
     <string name="attachment_retry_confirmation">The server may already have saved this photo. Retrying may create a duplicate. Confirm to allow another attempt when you next save the note.</string>
     <string name="attachment_discard_title">Leave and discard pending changes?</string>
-    <string name="attachment_discard_confirmation">Pending attachment changes will be discarded. Changes already saved on the server will remain.</string>
+    <string name="attachment_discard_confirmation">Unsaved text and pending attachment changes will be discarded. Changes already saved on the server will remain.</string>
+    <string name="attachment_capacity_reached">Maximum of 10 photos reached.</string>
     <string name="attachment_discard">Discard and leave</string>
     <string name="attachment_sign_in">Your session needs attention. Sign in again to continue.</string>
     <string name="attachment_not_found">This attachment is unavailable. Refresh the attachments to check.</string>

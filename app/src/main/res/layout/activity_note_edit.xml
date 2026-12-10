@@ -11,81 +11,6 @@
     android:paddingVertical="16dp"
     tools:context=".NoteEditActivity">
 
-    <!-- Header Row: Back Button, Header Title, Delete Button -->
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/buttonBack"
-        style="@style/Widget.Material3.Button.TextButton"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:contentDescription="@string/back_button_desc"
-        android:minWidth="48dp"
-        android:minHeight="48dp"
-        android:padding="0dp"
-        app:icon="@drawable/ic_arrow_back"
-        app:iconGravity="textStart"
-        app:iconPadding="0dp"
-        app:iconSize="24dp"
-        app:iconTint="@color/quicknote_text_primary"
-        app:layout_constraintBottom_toBottomOf="@id/textViewEditorTitulo"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="@id/textViewEditorTitulo" />
-
-    <TextView
-        android:id="@+id/textViewEditorTitulo"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginStart="8dp"
-        android:layout_marginEnd="8dp"
-        android:text="@string/editor_new_note_title"
-        android:textColor="@color/quicknote_text_primary"
-        android:textSize="24sp"
-        android:textStyle="bold"
-        app:layout_constraintEnd_toStartOf="@id/buttonEliminar"
-        app:layout_constraintStart_toEndOf="@id/buttonBack"
-        app:layout_constraintTop_toTopOf="parent" />
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/buttonEliminar"
-        style="@style/Widget.Material3.Button.TextButton"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:contentDescription="@string/delete_note"
-        android:minWidth="48dp"
-        android:minHeight="48dp"
-        android:padding="0dp"
-        android:visibility="gone"
-        app:icon="@drawable/ic_delete"
-        app:iconGravity="textStart"
-        app:iconPadding="0dp"
-        app:iconSize="24dp"
-        app:iconTint="@color/quicknote_error"
-        app:layout_constraintBottom_toBottomOf="@id/textViewEditorTitulo"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="@id/textViewEditorTitulo"
-        tools:visibility="visible" />
-
-    <!-- Title Input Field -->
-    <EditText
-        android:id="@+id/editTextTitulo"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:minHeight="48dp"
-        android:background="@drawable/bg_note_input"
-        android:hint="@string/note_title_hint"
-        android:importantForAutofill="no"
-        android:inputType="textCapSentences"
-        android:maxLines="1"
-        android:paddingHorizontal="16dp"
-        android:paddingVertical="10dp"
-        android:textColor="@color/quicknote_text_primary"
-        android:textColorHint="@color/quicknote_text_secondary"
-        android:textSize="20sp"
-        android:textStyle="bold"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/textViewEditorTitulo" />
-
     <!-- Note content and attachments -->
     <androidx.core.widget.NestedScrollView
         android:id="@+id/layoutConteudoContainer"
@@ -98,13 +23,89 @@
         app:layout_constraintBottom_toTopOf="@id/layoutBottomBar"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/editTextTitulo">
+        app:layout_constraintTop_toTopOf="parent">
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="vertical"
             android:padding="12dp">
 
+            <androidx.constraintlayout.widget.ConstraintLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:minHeight="48dp">
+                <!-- Header Row: Back Button, Header Title, Delete Button -->
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/buttonBack"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/back_button_desc"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
+                    android:padding="0dp"
+                    app:icon="@drawable/ic_arrow_back"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="24dp"
+                    app:iconTint="@color/quicknote_text_primary"
+                    app:layout_constraintBottom_toBottomOf="@id/textViewEditorTitulo"
+                    app:layout_constraintStart_toStartOf="parent"
+                    app:layout_constraintTop_toTopOf="@id/textViewEditorTitulo" />
+
+                <TextView
+                    android:id="@+id/textViewEditorTitulo"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="8dp"
+                    android:layout_marginEnd="8dp"
+                    android:text="@string/editor_new_note_title"
+                    android:textColor="@color/quicknote_text_primary"
+                    android:textSize="24sp"
+                    android:textStyle="bold"
+                    app:layout_constraintEnd_toStartOf="@id/buttonEliminar"
+                    app:layout_constraintStart_toEndOf="@id/buttonBack"
+                    app:layout_constraintTop_toTopOf="parent" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/buttonEliminar"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
+                    android:contentDescription="@string/delete_note"
+                    android:minWidth="48dp"
+                    android:minHeight="48dp"
+                    android:padding="0dp"
+                    android:visibility="gone"
+                    app:icon="@drawable/ic_delete"
+                    app:iconGravity="textStart"
+                    app:iconPadding="0dp"
+                    app:iconSize="24dp"
+                    app:iconTint="@color/quicknote_error"
+                    app:layout_constraintBottom_toBottomOf="@id/textViewEditorTitulo"
+                    app:layout_constraintEnd_toEndOf="parent"
+                    app:layout_constraintTop_toTopOf="@id/textViewEditorTitulo"
+                    tools:visibility="visible" />
+            </androidx.constraintlayout.widget.ConstraintLayout>
+
+            <EditText
+                android:id="@+id/editTextTitulo"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="12dp"
+                android:minHeight="48dp"
+                android:background="@drawable/bg_note_input"
+                android:hint="@string/note_title_hint"
+                android:importantForAutofill="no"
+                android:inputType="textCapSentences"
+                android:maxLines="1"
+                android:paddingHorizontal="16dp"
+                android:paddingVertical="10dp"
+                android:textColor="@color/quicknote_text_primary"
+                android:textColorHint="@color/quicknote_text_secondary"
+                android:textSize="20sp"
+                android:textStyle="bold" />
 
             <!-- Content Input Field (Expansive Protagonist) -->
             <EditText
@@ -155,10 +156,10 @@
                         android:layout_height="wrap_content"
                         android:minHeight="48dp"
                         android:text="@string/attachment_add"
-                        android:textColor="@color/quicknote_green_action"
+                        android:textColor="@color/quicknote_attachment_action"
                         app:icon="@drawable/ic_camera"
                         app:iconSize="18dp"
-                        app:iconTint="@color/quicknote_green_action" />
+                        app:iconTint="@color/quicknote_attachment_action" />
                 </LinearLayout>
 
                 <HorizontalScrollView
