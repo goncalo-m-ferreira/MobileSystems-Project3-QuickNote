@@ -35,17 +35,44 @@ Keep the migration record. A rerun skips the backfill and cannot reconcile legac
 
 Upload validation checks signatures and basic container structure. It does not guarantee complete image decodability. Migrated bytes remain available even if the format cannot be detected, in which case downloads use `application/octet-stream`.
 
+## Note location migration
+
+`002_note_location.sql` requires the completed `001_note_photos` migration. It adds three nullable columns to `notes` without rewriting note values or adding a table or index.
+
+| Column | Type | Rule |
+| --- | --- | --- |
+| `latitude` | `DOUBLE PRECISION` | Finite and between −90 and 90 inclusive |
+| `longitude` | `DOUBLE PRECISION` | Finite and between −180 and 180 inclusive |
+| `location_address` | `VARCHAR(500)` | Optional, with at least one non-whitespace character when supplied |
+
+The `notes_location_check` constraint accepts either two valid coordinates with an optional address or three NULL values. The inclusive range checks reject NaN and infinity. Explicit NULL checks reject a partial pair. Zero coordinates and Unicode addresses are valid.
+
+The migration takes the same transaction-level advisory lock as 001. It records `002_note_location` only after the columns and constraint have been added successfully. A failed migration rolls back its changes. A rerun verifies that the tracked schema has the expected nullable column types and a validated named constraint. It preserves existing location values. Unexpected conflicts or missing schema objects require investigation before retrying. All pre-existing notes start with NULL location columns. User and note IDs, timestamps, legacy photo columns, attachment rows and relationships are preserved.
+
+### Future note API contract
+
+The existing note endpoints will eventually return `"location": null` for notes without a location, or a location object such as `{"latitude":38.7223,"longitude":-9.1393,"address":"Praça do Comércio, Lisboa"}`. Coordinates are JSON numbers. The address is a JSON string or null. Clients can omit the address when sending a coordinate pair.
+
+| Request value | Create | Update |
+| --- | --- | --- |
+| `location` omitted | No location | Preserve current location |
+| `"location": null` | No location | Clear all three fields |
+| Valid location object | Save location | Replace location |
+| Invalid location object | HTTP 400 | HTTP 400 |
+
+Persist note text and location atomically in the existing note write operations. Older clients can continue omitting `location`. The current API is compatible with the additive schema. Location validation and response fields belong to the future API task.
+
+### Production prerequisites
+
+Confirm a current restorable database backup, the 001 migration record, the attachment table and a role authorised to alter `notes` and write the tracking record. Schedule the manual run for a low-traffic window because the table alteration and constraint validation can briefly block note traffic. Run the migration using `psql -X -v ON_ERROR_STOP=1`, then verify both migration records and the new schema, compare existing user, note and photo data, and smoke-test the current API. The current API startup check continues to require only migration 001. Apply and verify 002 before deploying a location-aware API. An API rollback can leave the additive columns in place to preserve any saved locations.
+
 ## Test on disposable PostgreSQL
 
-From the repository root, run the following PowerShell commands with Docker running. The container uses synthetic fixtures, publishes no ports, and has no network access at runtime.
+From the repository root, run these PowerShell commands with Docker Desktop running and `postgres:18` already available locally. Both suites run against separate clean databases in a single disposable container with read-only mounts, no external network and no published ports.
 
 ```powershell
 $quickNoteApi = (Resolve-Path ./api).Path
-$quickNotePg = docker --context desktop-linux run --detach --rm --network none `
-  --env POSTGRES_HOST_AUTH_METHOD=trust `
-  --env POSTGRES_DB=quicknote_migration_test `
-  --mount "type=bind,source=$quickNoteApi/migrations,target=/quicknote-api/migrations,readonly" `
-  --mount "type=bind,source=$quickNoteApi/test,target=/quicknote-api/test,readonly" postgres:16
+$quickNotePg = docker --context desktop-linux run --detach --rm --pull never --network none --env POSTGRES_HOST_AUTH_METHOD=trust --env POSTGRES_DB=quicknote_photo_migration_test --mount "type=bind,source=$quickNoteApi/migrations,target=/quicknote-api/migrations,readonly" --mount "type=bind,source=$quickNoteApi/test,target=/quicknote-api/test,readonly" postgres:18
 if ($LASTEXITCODE -ne 0) { throw 'Could not start disposable PostgreSQL' }
 try {
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -53,15 +80,23 @@ try {
         if ($LASTEXITCODE -eq 0) { break }
         Start-Sleep -Seconds 1
     }
-    docker --context desktop-linux exec $quickNotePg psql -X -h 127.0.0.1 -U postgres `
-      -d quicknote_migration_test -f /quicknote-api/test/note_photos_migration.sql
-    if ($LASTEXITCODE -ne 0) { throw 'Migration tests failed' }
+    docker --context desktop-linux exec $quickNotePg psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d quicknote_photo_migration_test -c 'SHOW server_version'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not query disposable PostgreSQL' }
+    docker --context desktop-linux exec $quickNotePg createdb -h 127.0.0.1 -U postgres quicknote_location_migration_test
+    if ($LASTEXITCODE -ne 0) { throw 'Could not create the location test database' }
+    docker --context desktop-linux exec --workdir /quicknote-api/test $quickNotePg psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d quicknote_photo_migration_test -f note_photos_migration.sql
+    $photoResult = $LASTEXITCODE
+    docker --context desktop-linux exec --workdir /quicknote-api/test $quickNotePg psql -X -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d quicknote_location_migration_test -f note_location_migration.sql
+    $locationResult = $LASTEXITCODE
+    if ($photoResult -ne 0 -or $locationResult -ne 0) { throw "Migration test exit codes: photo=$photoResult location=$locationResult" }
 } finally {
     docker --context desktop-linux stop $quickNotePg
 }
 ```
 
-The test checks legacy row preservation, byte-for-byte import, nullable MIME values, timestamp fallbacks, repeated execution, direct attachment deletion, and cascading deletion of multiple attachments.
+The photo suite checks legacy row preservation, byte-for-byte import, nullable MIME values, timestamp fallbacks, repeated execution, direct attachment deletion and cascading deletion. The location suite checks preservation, valid and invalid locations, repeated execution, the prerequisite and transaction rollback. Its two deliberate migration failures print errors while the suite itself must exit successfully.
+
+Both SQL suites passed on local PostgreSQL 18.7 using Docker Desktop and the `desktop-linux` context. The photo suite and the location suite each exited with status 0. The location prerequisites and rollback checks observed the two expected SQL failures. The container was removed after the runs.
 
 ## Test the photo model and API
 
