@@ -2,6 +2,7 @@ package pt.goncalomferreira.quicknote
 
 import android.Manifest
 import android.content.Intent
+import android.content.res.Resources
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.os.Bundle
@@ -18,6 +19,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -33,6 +35,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,6 +46,9 @@ import kotlinx.coroutines.withContext
 import pt.goncalomferreira.quicknote.attachments.AttachmentProblem
 import pt.goncalomferreira.quicknote.attachments.AttachmentProblemKind
 import pt.goncalomferreira.quicknote.attachments.AttachmentState
+import pt.goncalomferreira.quicknote.attachments.GalleryImportFailureReason
+import pt.goncalomferreira.quicknote.attachments.GalleryImportResult
+import pt.goncalomferreira.quicknote.attachments.GalleryPickerMode
 import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
 import pt.goncalomferreira.quicknote.attachments.decodeAttachment
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
@@ -60,6 +66,7 @@ class NoteEditActivity : AppCompatActivity() {
     private lateinit var buttonEliminar: Button
     private lateinit var buttonDitado: Button
     private lateinit var buttonCamera: Button
+    private lateinit var buttonGallery: Button
     private lateinit var refreshButton: Button
     private lateinit var attachmentStrip: LinearLayout
     private lateinit var editor: NoteEditorViewModel
@@ -98,6 +105,18 @@ class NoteEditActivity : AppCompatActivity() {
         ActivityResultContracts.TakePicture()
     ) { success ->
         if (::editor.isInitialized) editor.completeCapture(success)
+    }
+
+    private val pickSinglePhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (::editor.isInitialized) {
+            editor.completeGallerySelection(GalleryPickerMode.SINGLE, applicationContext.contentResolver, listOfNotNull(uri))
+        }
+    }
+
+    private val pickMultiplePhotos = registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { uris ->
+        if (::editor.isInitialized) {
+            editor.completeGallerySelection(GalleryPickerMode.MULTIPLE, applicationContext.contentResolver, uris)
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -148,6 +167,7 @@ class NoteEditActivity : AppCompatActivity() {
         buttonEliminar = findViewById(R.id.buttonEliminar)
         buttonDitado = findViewById(R.id.buttonDitado)
         buttonCamera = findViewById(R.id.buttonCamera)
+        buttonGallery = findViewById(R.id.buttonGallery)
         refreshButton = findViewById(R.id.attachmentRefresh)
         attachmentStrip = findViewById(R.id.attachmentStrip)
         findViewById<View>(R.id.buttonBack).setOnClickListener { requestLeave() }
@@ -156,6 +176,7 @@ class NoteEditActivity : AppCompatActivity() {
         })
         buttonDitado.setOnClickListener { checkSpeechAndStart() }
         buttonCamera.setOnClickListener { launchCamera() }
+        buttonGallery.setOnClickListener { launchGallery() }
         buttonGuardar.setOnClickListener { saveNote() }
         buttonEliminar.setOnClickListener {
             AlertDialog.Builder(this)
@@ -171,6 +192,7 @@ class NoteEditActivity : AppCompatActivity() {
                 launch {
                     combine(editor.state, attachments.state) { note, photos -> note to photos }.collect { (note, photos) ->
                         render(note, photos)
+                        if (!isFinishing) showGalleryFeedback()
                     }
                 }
                 launch {
@@ -200,6 +222,35 @@ class NoteEditActivity : AppCompatActivity() {
             takePictureLauncher.launch(uri)
         } catch (_: RuntimeException) {
             editor.completeCapture(success = false, launchFailed = true)
+        }
+    }
+
+    private fun launchGallery() {
+        val mode = editor.beginGallerySelection() ?: return
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        try {
+            when (mode) {
+                GalleryPickerMode.SINGLE -> pickSinglePhoto.launch(request)
+                GalleryPickerMode.MULTIPLE -> pickMultiplePhotos.launch(request)
+            }
+        } catch (_: RuntimeException) {
+            editor.galleryLaunchFailed(mode)
+        }
+    }
+
+    private fun showGalleryFeedback() {
+        val result = editor.consumeGalleryImportResult() ?: return
+        val message = result.feedback(resources)
+        if (result.failures.isNotEmpty() || result.skippedForCapacity > 0 || result.skippedDuplicates > 0) {
+            AlertDialog.Builder(this)
+                .setTitle(R.string.gallery_import_summary)
+                .setMessage(message)
+                .setPositiveButton(android.R.string.ok, null)
+                .showWithEditorColours()
+        } else {
+            Snackbar.make(findViewById(R.id.main), message, Snackbar.LENGTH_LONG)
+                .setAnchorView(R.id.layoutBottomBar)
+                .show()
         }
     }
 
@@ -243,7 +294,8 @@ class NoteEditActivity : AppCompatActivity() {
         if (note.note != null || photos.remoteNoteId != null) {
             findViewById<TextView>(R.id.textViewEditorTitulo).setText(R.string.editor_edit_note_title)
         }
-        val enabled = note.ready && !note.busy && !note.capturePending && !photos.isBusy
+        val idle = !note.busy && !note.capturePending && note.galleryPickerMode == null && !photos.isBusy
+        val enabled = note.ready && idle
         val uncertain = photos.pendingUploads.any { it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD }
         buttonGuardar.isEnabled = enabled && !note.creationUncertain
         buttonEliminar.isVisible = note.note != null
@@ -251,7 +303,9 @@ class NoteEditActivity : AppCompatActivity() {
         buttonDitado.isEnabled = enabled
         editTextTitulo.isEnabled = enabled
         editTextConteudo.isEnabled = enabled
-        buttonCamera.isEnabled = enabled && !uncertain && editor.canAddAttachment()
+        val canAdd = enabled && editor.canAddAttachment()
+        buttonCamera.isEnabled = canAdd
+        buttonGallery.isEnabled = canAdd
 
         findViewById<TextView>(R.id.attachmentCount).text = when {
             uncertain -> getString(R.string.attachment_count_uncertain, photos.effectiveCount)
@@ -267,7 +321,7 @@ class NoteEditActivity : AppCompatActivity() {
         refreshButton.isVisible = authRequired || (photos.remoteNoteId != null &&
             (photos.loadProblem != null || attachmentProblem?.kind in setOf(AttachmentProblemKind.NOT_FOUND, AttachmentProblemKind.LIMIT_REACHED) ||
                 uncertain || thumbnailRefreshNeeded))
-        refreshButton.isEnabled = !note.busy && !note.capturePending && !photos.isBusy
+        refreshButton.isEnabled = idle
         refreshButton.setText(if (authRequired) R.string.login_button else R.string.attachment_refresh)
         refreshButton.setOnClickListener {
             if (authRequired) requestLeave(signIn = true)
@@ -300,7 +354,13 @@ class NoteEditActivity : AppCompatActivity() {
         if (note.creationUncertain && !note.busy) status += getString(R.string.note_create_uncertain)
         note.notice?.takeUnless { it == EditorNotice.CREATE_UNCERTAIN }?.let { status += getString(noticeMessage(it)) }
         if (!uncertain && photos.effectiveCount >= 10) status += getString(R.string.attachment_capacity_reached)
-        if (note.busy || photos.isBusy) status.add(0, getString(R.string.attachment_working))
+        val progress = when {
+            note.galleryImporting -> R.string.gallery_preparing
+            note.galleryPickerMode != null -> R.string.gallery_waiting
+            note.busy || photos.isBusy -> R.string.attachment_working
+            else -> null
+        }
+        progress?.let { status.add(0, getString(it)) }
         if (status.isEmpty()) {
             if (rows.isEmpty()) status += getString(R.string.attachment_empty)
         }
@@ -408,7 +468,10 @@ class NoteEditActivity : AppCompatActivity() {
             toast(R.string.attachment_working)
             return
         }
-        val leave = { if (signIn) redirectToLogin() else finish() }
+        val leave = {
+            if (note.galleryPickerMode != null) editor.cancelGallerySelection()
+            if (signIn) redirectToLogin() else finish()
+        }
         val textChanged = note.hasUnsavedText(editTextTitulo.text.toString(), editTextConteudo.text.toString())
         if (!textChanged && photos.pendingUploads.isEmpty() && photos.pendingDeletions.isEmpty() &&
             !note.creationUncertain
@@ -446,6 +509,7 @@ class NoteEditActivity : AppCompatActivity() {
 
     private fun noticeMessage(notice: EditorNotice): Int = when (notice) {
         EditorNotice.CAMERA -> R.string.attachment_camera_error
+        EditorNotice.GALLERY_PICKER -> R.string.gallery_launch_error
         EditorNotice.AUTHENTICATION -> R.string.attachment_sign_in
         EditorNotice.SERVER -> R.string.error_server
         EditorNotice.CONNECTION -> R.string.error_connection
@@ -558,7 +622,8 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun appendRecognizedText(recognizedText: String) {
-        if (recognizedText.isBlank() || editor.state.value.busy || editor.state.value.capturePending) return
+        val note = editor.state.value
+        if (recognizedText.isBlank() || note.busy || note.capturePending || note.galleryPickerMode != null) return
 
         val existingText = editTextConteudo.text.toString()
 
@@ -580,6 +645,29 @@ class NoteEditActivity : AppCompatActivity() {
         speechRecognizer = null
     }
 }
+
+internal fun GalleryImportResult.feedback(resources: Resources): String = buildList {
+    add(resources.getQuantityString(R.plurals.gallery_imported, imported, imported))
+    if (failures.isNotEmpty()) {
+        add(resources.getQuantityString(R.plurals.gallery_failed, failures.size, failures.size))
+        if (imported > 0) add(resources.getString(R.string.gallery_keep_imported))
+        for (reason in failures.map { it.reason }.distinct()) {
+            add(resources.getString(when (reason) {
+                GalleryImportFailureReason.INVALID_IMAGE -> R.string.gallery_invalid_image
+                GalleryImportFailureReason.SOURCE_TOO_LARGE -> R.string.gallery_source_too_large
+                GalleryImportFailureReason.READ_OR_PREPARATION_FAILED -> R.string.gallery_read_failed
+                GalleryImportFailureReason.STAGING_FAILED -> R.string.gallery_staging_failed
+                GalleryImportFailureReason.SESSION_UNAVAILABLE -> R.string.gallery_session_unavailable
+            }))
+        }
+    }
+    if (skippedForCapacity > 0) {
+        add(resources.getQuantityString(R.plurals.gallery_skipped_capacity, skippedForCapacity, skippedForCapacity))
+    }
+    if (skippedDuplicates > 0) {
+        add(resources.getQuantityString(R.plurals.gallery_skipped_duplicates, skippedDuplicates, skippedDuplicates))
+    }
+}.joinToString(" ")
 
 internal fun applyNoteEditorInsets(view: View, insets: WindowInsetsCompat) {
     val safeArea = insets.getInsets(

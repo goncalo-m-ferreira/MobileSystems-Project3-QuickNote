@@ -8,8 +8,10 @@ import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType
@@ -22,6 +24,7 @@ import pt.goncalomferreira.quicknote.attachments.GalleryImageSource
 import pt.goncalomferreira.quicknote.attachments.GalleryImportFailure
 import pt.goncalomferreira.quicknote.attachments.GalleryImportFailureReason
 import pt.goncalomferreira.quicknote.attachments.GalleryImportResult
+import pt.goncalomferreira.quicknote.attachments.GalleryPickerMode
 import pt.goncalomferreira.quicknote.attachments.GallerySourceTooLarge
 import pt.goncalomferreira.quicknote.attachments.InvalidAttachmentImage
 import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
@@ -40,7 +43,7 @@ import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class EditorNotice {
-    CAMERA, AUTHENTICATION, SERVER, CONNECTION, INVALID_NOTE, NOTE_MISSING, LEGACY_NOTE,
+    CAMERA, GALLERY_PICKER, AUTHENTICATION, SERVER, CONNECTION, INVALID_NOTE, NOTE_MISSING, LEGACY_NOTE,
     CACHE_REFRESH, CREATE_UNCERTAIN, ATTACHMENT_LIMIT
 }
 
@@ -56,7 +59,9 @@ internal data class NoteEditorState(
     val syncResult: AttachmentSyncResult? = null,
     val creationUncertain: Boolean = false,
     val exit: EditorExit? = null,
-    val galleryImportResult: GalleryImportResult? = null
+    val galleryImportResult: GalleryImportResult? = null,
+    val galleryPickerMode: GalleryPickerMode? = null,
+    val galleryImporting: Boolean = false
 ) {
     fun hasUnsavedText(title: String, content: String): Boolean =
         title.trim() != note?.title.orEmpty().trim() || content.trim() != note?.content.orEmpty().trim()
@@ -75,9 +80,11 @@ internal class NoteEditorViewModel(
     private val captureDir = File(cacheDir, "note-camera")
     private val mutableState = MutableStateFlow(NoteEditorState(
         capturePending = saved.get<String>("capture") != null,
+        galleryPickerMode = saved.get<String>("galleryPickerMode")?.let(GalleryPickerMode::valueOf),
         creationUncertain = saved["creationUncertain"] ?: false
     ))
     val state = mutableState.asStateFlow()
+    private var galleryResultReceived = false
 
     init {
         if (saved.get<String>("owner") != null && saved.get<String>("owner") != ownerEmail) {
@@ -88,7 +95,7 @@ internal class NoteEditorViewModel(
         }
     }
 
-    private fun open(initialLocalId: Long?) = runOperation(allowCapture = true) {
+    private fun open(initialLocalId: Long?) = runOperation(allowExternalSelection = true) {
         val localId = saved.get<Long>("localId") ?: initialLocalId
         val remoteId = saved.get<Long>("remoteId")
         val note = if (localId != null) dao.getById(localId) else remoteId?.let {
@@ -110,10 +117,7 @@ internal class NoteEditorViewModel(
     fun belongsToAccount(account: String): Boolean = account == ownerEmail
 
     fun beginCapture(): File? {
-        val photoState = attachments.state.value
-        if (state.value.busy || state.value.capturePending || state.value.exit != null || photoState.isBusy ||
-            !canAddAttachment() || tokenForOwner() == null
-        ) return null
+        if (!canAddAttachment()) return null
         return try {
             if (!captureDir.isDirectory && !captureDir.mkdirs()) throw IOException("Camera cache unavailable.")
             File.createTempFile("capture-", ".jpg", captureDir).also {
@@ -126,7 +130,62 @@ internal class NoteEditorViewModel(
         }
     }
 
-    fun canAddAttachment(): Boolean = canStageAttachments() && attachments.state.value.effectiveCount < 10
+    fun canAddAttachment(): Boolean {
+        val current = state.value
+        val photos = attachments.state.value
+        return canStageAttachments() && tokenForOwner() != null && !current.busy && !photos.isBusy &&
+            !current.capturePending && current.galleryPickerMode == null && current.exit == null &&
+            photos.effectiveCount < 10 && !hasUncertainUpload()
+    }
+
+    private fun hasUncertainUpload(): Boolean =
+        attachments.state.value.pendingUploads.any { it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD }
+
+    fun beginGallerySelection(): GalleryPickerMode? {
+        if (!canAddAttachment()) return null
+        val mode = if (attachments.state.value.effectiveCount == 9) GalleryPickerMode.SINGLE else GalleryPickerMode.MULTIPLE
+        saved["galleryPickerMode"] = mode.name
+        mutableState.value = state.value.copy(galleryPickerMode = mode, galleryImportResult = null, notice = null)
+        return mode
+    }
+
+    fun cancelGallerySelection() {
+        saved.remove<String>("galleryPickerMode")
+        galleryResultReceived = false
+        mutableState.value = state.value.copy(galleryPickerMode = null)
+    }
+
+    fun galleryLaunchFailed(mode: GalleryPickerMode) {
+        if (state.value.galleryPickerMode != mode) return
+        cancelGallerySelection()
+        showNotice(EditorNotice.GALLERY_PICKER)
+    }
+
+    fun completeGallerySelection(mode: GalleryPickerMode, resolver: ContentResolver, uris: List<Uri>) =
+        deliverGalleryResult(mode, uris.isEmpty()) { importGalleryImages(resolver, uris) }
+
+    internal fun completeGallerySelection(mode: GalleryPickerMode, sources: List<GalleryImageSource>) =
+        deliverGalleryResult(mode, sources.isEmpty()) { importGalleryImages(sources) }
+
+    private fun deliverGalleryResult(mode: GalleryPickerMode, empty: Boolean, import: () -> Job?): Job? {
+        if (state.value.galleryPickerMode != mode || galleryResultReceived) return null
+        if (empty || tokenForOwner() == null || state.value.exit != null) {
+            cancelGallerySelection()
+            return null
+        }
+        galleryResultReceived = true
+        // A restored editor may still be loading the bound note when the registry delivers a result.
+        return viewModelScope.launch {
+            state.first { !it.busy }
+            if (state.value.galleryPickerMode != mode || !galleryResultReceived) return@launch
+            cancelGallerySelection()
+            import()?.join()
+        }
+    }
+
+    fun consumeGalleryImportResult(): GalleryImportResult? = state.value.galleryImportResult?.also {
+        mutableState.value = state.value.copy(galleryImportResult = null)
+    }
 
     private fun canStageAttachments(): Boolean {
         val current = state.value
@@ -138,19 +197,29 @@ internal class NoteEditorViewModel(
 
     /** Pass the application ContentResolver so the operation can outlive an Activity instance. */
     fun importGalleryImages(resolver: ContentResolver, uris: List<Uri>) =
-        importGalleryImages(uris.map { uri ->
+        importGalleryImages(gallerySources(resolver, uris))
+
+    private fun gallerySources(resolver: ContentResolver, uris: List<Uri>) =
+        uris.map { uri ->
             val contentUri = uri.normalizeScheme()
             GalleryImageSource(contentUri) {
                 if (contentUri.scheme == ContentResolver.SCHEME_CONTENT) resolver.openInputStream(contentUri) else null
             }
-        })
+        }
 
     internal fun importGalleryImages(sources: List<GalleryImageSource>) = runOperation {
-        if (!canStageAttachments() || requireToken() == null ||
-            attachments.state.value.pendingUploads.any { it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD }
-        ) return@runOperation
+        if (sources.isEmpty() || requireToken() == null) return@runOperation
+        if (!canStageAttachments() || hasUncertainUpload()) {
+            mutableState.value = state.value.copy(galleryImportResult = GalleryImportResult(
+                imported = 0,
+                failures = sources.indices.map { GalleryImportFailure(it + 1, GalleryImportFailureReason.SESSION_UNAVAILABLE) },
+                skippedForCapacity = 0,
+                skippedDuplicates = 0
+            ))
+            return@runOperation
+        }
 
-        mutableState.value = state.value.copy(galleryImportResult = null)
+        mutableState.value = state.value.copy(galleryImporting = true)
         val seen = mutableSetOf<Uri>()
         val failures = mutableListOf<GalleryImportFailure>()
         var imported = 0
@@ -192,8 +261,11 @@ internal class NoteEditorViewModel(
 
             if (tokenForOwner() == null) return GalleryImportFailureReason.SESSION_UNAVAILABLE
             return try {
-                attachments.addPendingAttachment(prepared, "image/jpeg")
-                null
+                val pending = attachments.addPendingAttachment(prepared, "image/jpeg")
+                if (tokenForOwner() != null) null else {
+                    attachments.removePendingAttachment(pending.localId)
+                    GalleryImportFailureReason.SESSION_UNAVAILABLE
+                }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: IOException) {
@@ -397,12 +469,13 @@ internal class NoteEditorViewModel(
     }
 
     private fun runOperation(
-        allowCapture: Boolean = false,
+        allowExternalSelection: Boolean = false,
         block: suspend () -> Unit
-    ) = if (state.value.busy || (!allowCapture && state.value.capturePending) ||
+    ) = if (state.value.busy || (!allowExternalSelection &&
+        (state.value.capturePending || state.value.galleryPickerMode != null)) ||
         state.value.exit != null || attachments.state.value.isBusy
     ) null else {
-        mutableState.value = state.value.copy(busy = true, notice = null)
+        mutableState.value = state.value.copy(busy = true, notice = null, galleryImportResult = null)
         viewModelScope.launch {
             try {
                 block()
@@ -413,7 +486,7 @@ internal class NoteEditorViewModel(
             } catch (_: Exception) {
                 showNotice(if (state.value.creationUncertain) EditorNotice.CREATE_UNCERTAIN else EditorNotice.SERVER)
             } finally {
-                mutableState.value = state.value.copy(busy = false)
+                mutableState.value = state.value.copy(busy = false, galleryImporting = false)
             }
         }
     }

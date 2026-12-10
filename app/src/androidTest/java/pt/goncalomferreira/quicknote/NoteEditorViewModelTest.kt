@@ -1,10 +1,14 @@
 package pt.goncalomferreira.quicknote
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.net.Uri
 import android.media.ExifInterface
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -36,6 +40,7 @@ import pt.goncalomferreira.quicknote.attachments.GalleryImageSource
 import pt.goncalomferreira.quicknote.attachments.GalleryImportFailure
 import pt.goncalomferreira.quicknote.attachments.GalleryImportFailureReason
 import pt.goncalomferreira.quicknote.attachments.MAX_GALLERY_SOURCE_BYTES
+import pt.goncalomferreira.quicknote.attachments.GalleryPickerMode
 import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
@@ -56,6 +61,8 @@ import java.io.RandomAccessFile
 import java.lang.reflect.Proxy
 import java.net.SocketTimeoutException
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 private const val OWNER = "editor-test@example.invalid"
 private const val REMOTE_ID = 42L
@@ -67,6 +74,7 @@ class NoteEditorViewModelTest {
     private lateinit var source: File
     private lateinit var api: EditorApi
     private lateinit var dao: EditorDao
+    private var signedIn = true
     private val events = mutableListOf<String>()
     private val stores = mutableListOf<ViewModelStore>()
 
@@ -458,6 +466,158 @@ class NoteEditorViewModelTest {
         assertNoGalleryScratch()
     }
 
+    @Test
+    fun pickerWithOneSlotHandlesCancellationFailedLaunchAndASingleResult() = runBlocking {
+        val saved = SavedStateHandle()
+        val editor = editor(saved)
+        repeat(9) { editor.attachments.addPendingAttachment(source, "image/jpeg") }
+        val single = ActivityResultContracts.PickVisualMedia()
+        val uri = Uri.parse("content://synthetic.gallery/single")
+        withContext(Dispatchers.Main) {
+            assertEquals(GalleryPickerMode.SINGLE, editor.beginGallerySelection())
+            assertEquals("SINGLE", saved.get<String>("galleryPickerMode"))
+            assertFalse(editor.canAddAttachment())
+            assertNull(editor.beginGallerySelection())
+            assertNull(editor.beginCapture())
+            assertNull(editor.save("Title", "Content"))
+            assertNull(editor.completeGallerySelection(GalleryPickerMode.MULTIPLE, emptyList()))
+            assertEquals(GalleryPickerMode.SINGLE, editor.state.value.galleryPickerMode)
+            val cancelled = single.parseResult(Activity.RESULT_CANCELED, null)
+            assertNull(editor.completeGallerySelection(GalleryPickerMode.SINGLE, listOfNotNull(cancelled).map {
+                GalleryImageSource(it, source::inputStream)
+            }))
+            assertNull(editor.state.value.galleryImportResult)
+            assertEquals(9, editor.attachments.state.value.effectiveCount)
+
+            assertEquals(GalleryPickerMode.SINGLE, editor.beginGallerySelection())
+            editor.galleryLaunchFailed(GalleryPickerMode.SINGLE)
+            assertEquals(EditorNotice.GALLERY_PICKER, editor.state.value.notice)
+            assertTrue(editor.canAddAttachment())
+            assertEquals(GalleryPickerMode.SINGLE, editor.beginGallerySelection())
+        }
+        val picked = checkNotNull(single.parseResult(Activity.RESULT_OK, Intent().setData(uri)))
+        val sources = listOf(GalleryImageSource(picked, source::inputStream))
+        withContext(Dispatchers.Main) { checkNotNull(editor.completeGallerySelection(GalleryPickerMode.SINGLE, sources)) }.join()
+        assertEquals(10, editor.attachments.state.value.effectiveCount)
+        assertFalse(editor.canAddAttachment())
+        withContext(Dispatchers.Main) {
+            assertNull(editor.completeGallerySelection(GalleryPickerMode.SINGLE, sources))
+            assertEquals(1, editor.consumeGalleryImportResult()?.imported)
+            assertNull(editor.consumeGalleryImportResult())
+        }
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun multiplePickerResultsCoexistWithCameraAndReportPartialImport() = runBlocking {
+        val editor = editor()
+        val capture = withContext(Dispatchers.Main) { checkNotNull(editor.beginCapture()) }
+        assertNull(withContext(Dispatchers.Main) { editor.beginGallerySelection() })
+        source.copyTo(capture, overwrite = true)
+        withContext(Dispatchers.Main) { editor.completeCapture(true) }
+        withTimeout(5_000) { editor.state.first { !it.busy } }
+        val cameraPhoto = editor.attachments.state.value.pendingUploads.single()
+        repeat(7) { editor.attachments.addPendingAttachment(source, "image/jpeg") }
+        val uri = (1..4).map { Uri.parse("content://synthetic.gallery/$it") }
+        val clip = ClipData.newRawUri("synthetic", uri.first())
+        uri.drop(1).forEach { clip.addItem(ClipData.Item(it)) }
+        val picked = ActivityResultContracts.PickMultipleVisualMedia(10)
+            .parseResult(Activity.RESULT_OK, Intent().apply { clipData = clip })
+        val selected = picked.map { item ->
+            GalleryImageSource(item) {
+                when (item) {
+                    uri[1] -> byteArrayOf(1).inputStream()
+                    uri[3] -> error("The excess source should remain unopened")
+                    else -> source.inputStream()
+                }
+            }
+        }
+        withContext(Dispatchers.Main) {
+            assertEquals(GalleryPickerMode.MULTIPLE, editor.beginGallerySelection())
+            checkNotNull(editor.completeGallerySelection(GalleryPickerMode.MULTIPLE, selected))
+        }.join()
+        val result = checkNotNull(editor.state.value.galleryImportResult)
+        assertEquals(2, result.imported)
+        assertEquals(1, result.skippedForCapacity)
+        assertEquals(listOf(GalleryImportFailure(2, GalleryImportFailureReason.INVALID_IMAGE)), result.failures)
+        val resources = InstrumentationRegistry.getInstrumentation().targetContext.resources
+        val feedback = result.feedback(resources)
+        assertTrue(feedback.contains(resources.getQuantityString(R.plurals.gallery_imported, 2, 2)))
+        assertTrue(feedback.contains(resources.getString(R.string.gallery_keep_imported)))
+        assertTrue(feedback.contains(resources.getString(R.string.gallery_invalid_image)))
+        assertEquals(cameraPhoto, editor.attachments.state.value.pendingUploads.first())
+        assertEquals(10, editor.attachments.state.value.effectiveCount)
+        assertTrue(events.isEmpty())
+
+        withContext(Dispatchers.Main) { checkNotNull(editor.removePending(cameraPhoto.localId)) }.join()
+        assertNull(editor.state.value.galleryImportResult)
+    }
+
+    @Test
+    fun pickerSelectionAndImportSurviveRecreationAndRejectAReplay() = runBlocking {
+        val handle = SavedStateHandle()
+        val editor = editor(handle)
+        val entered = CompletableDeferred<Unit>()
+        val proceed = CountDownLatch(1)
+        val selected = listOf(gallerySource("slow-picker") {
+            entered.complete(Unit)
+            check(proceed.await(5, TimeUnit.SECONDS))
+            source.inputStream()
+        })
+
+        val job = withContext(Dispatchers.Main) {
+            assertEquals(GalleryPickerMode.MULTIPLE, editor.beginGallerySelection())
+            val recreated = ViewModelProvider(stores.single(), editorFactory(handle, null))[NoteEditorViewModel::class.java]
+            assertSame(editor, recreated)
+            assertEquals(GalleryPickerMode.MULTIPLE, recreated.state.value.galleryPickerMode)
+            checkNotNull(recreated.completeGallerySelection(GalleryPickerMode.MULTIPLE, selected))
+        }
+        try {
+            withTimeout(5_000) { entered.await() }
+            withContext(Dispatchers.Main) {
+                val rotated = ViewModelProvider(stores.single(), editorFactory(handle, null))[NoteEditorViewModel::class.java]
+                assertSame(editor, rotated)
+                assertTrue(rotated.state.value.galleryImporting)
+                assertNull(rotated.save("Title", "Content"))
+                assertNull(rotated.beginCapture())
+                assertNull(rotated.completeGallerySelection(GalleryPickerMode.MULTIPLE, selected))
+            }
+        } finally {
+            proceed.countDown()
+        }
+        withTimeout(5_000) { job.join() }
+        assertEquals(1, editor.attachments.state.value.effectiveCount)
+        assertFalse(editor.state.value.galleryImporting)
+        assertNull(handle.get<String>("galleryPickerMode"))
+    }
+
+    @Test
+    fun accountChangeDuringPickerImportPreventsStaging() = runBlocking {
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        val proceed = CountDownLatch(1)
+        val selected = listOf(gallerySource("old-account") {
+            entered.complete(Unit)
+            check(proceed.await(5, TimeUnit.SECONDS))
+            source.inputStream()
+        })
+        val job = withContext(Dispatchers.Main) {
+            assertEquals(GalleryPickerMode.MULTIPLE, editor.beginGallerySelection())
+            checkNotNull(editor.completeGallerySelection(GalleryPickerMode.MULTIPLE, selected))
+        }
+        try {
+            withTimeout(5_000) { entered.await() }
+            withContext(Dispatchers.Main) { signedIn = false }
+        } finally {
+            proceed.countDown()
+        }
+        withTimeout(5_000) { job.join() }
+        assertTrue(editor.attachments.state.value.pendingUploads.isEmpty())
+        assertEquals(GalleryImportFailureReason.SESSION_UNAVAILABLE, editor.state.value.galleryImportResult?.failures?.single()?.reason)
+        assertFalse(editor.canAddAttachment())
+        assertNoGalleryScratch()
+    }
+
     private fun gallerySource(name: String, open: () -> InputStream?) =
         GalleryImageSource(Uri.parse("content://synthetic.gallery/$name"), open)
 
@@ -477,7 +637,7 @@ class NoteEditorViewModelTest {
     private fun editorFactory(saved: SavedStateHandle, initialLocalId: Long?) = object : ViewModelProvider.Factory {
         override fun <T : ViewModel> create(modelClass: Class<T>): T = checkNotNull(modelClass.cast(
             NoteEditorViewModel(
-                saved, dao, cache, OWNER, initialLocalId, { "Bearer synthetic" },
+                saved, dao, cache, OWNER, initialLocalId, { if (signedIn) "Bearer synthetic" else null },
                 NoteAttachmentViewModel(api, cache, OWNER), api
             )
         ))

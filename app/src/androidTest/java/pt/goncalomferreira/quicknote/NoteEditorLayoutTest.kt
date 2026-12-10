@@ -23,22 +23,25 @@ import pt.goncalomferreira.quicknote.model.Note
 @RunWith(AndroidJUnit4::class)
 class NoteEditorLayoutTest {
     @Test
-    fun cameraTextAndIconFollowEnabledState() = onMain {
+    fun cameraAndGalleryTextAndIconsFollowEnabledState() = onMain {
         val root = inflater().inflate(R.layout.activity_note_edit, null)
-        val camera = root.findViewById<MaterialButton>(R.id.buttonCamera)
+        val buttons = listOf(R.id.buttonCamera, R.id.buttonGallery).map { root.findViewById<MaterialButton>(it) }
         val green = ContextCompat.getColor(root.context, R.color.quicknote_green_action)
         val subdued = ContextCompat.getColor(root.context, R.color.quicknote_text_secondary)
 
-        for ((enabled, expected) in listOf(true to green, false to subdued, true to green)) {
-            camera.isEnabled = enabled
-            assertEquals(expected, camera.currentTextColor)
-            val tint = checkNotNull(camera.iconTint)
-            assertEquals(expected, tint.getColorForState(camera.drawableState, tint.defaultColor))
+        for (button in buttons) {
+            for ((enabled, expected) in listOf(true to green, false to subdued, true to green)) {
+                button.isEnabled = enabled
+                assertEquals(expected, button.currentTextColor)
+                val tint = checkNotNull(button.iconTint)
+                assertEquals(expected, tint.getColorForState(button.drawableState, tint.defaultColor))
+            }
         }
     }
 
     @Test
     fun saveAndAttachmentControlsFitPortraitLandscapeAndKeyboardViewports() = onMain {
+        verifyViewport(320, 740, 0)
         verifyViewport(390, 740, 0)
         verifyViewport(720, 340, 0)
         verifyViewport(720, 340, 170)
@@ -84,6 +87,11 @@ class NoteEditorLayoutTest {
         root.layout(0, 0, dp(widthDp), dp(heightDp))
         val verticalPadding = ((if (keyboardDp > 0) 8 else 16) * root.resources.displayMetrics.density).toInt()
         assertEquals(maxOf(keyboard, dp(24)) + verticalPadding, root.paddingBottom)
+
+        val camera = root.findViewById<View>(R.id.buttonCamera)
+        val gallery = root.findViewById<View>(R.id.buttonGallery)
+        assertTrue(camera.width >= dp(48) && gallery.width >= dp(48))
+        assertTrue(camera.right <= gallery.left)
 
         val save = root.findViewById<View>(R.id.buttonGuardar)
         val saveBounds = Rect(0, 0, save.width, save.height)

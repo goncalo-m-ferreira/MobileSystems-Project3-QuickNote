@@ -3,6 +3,8 @@ package pt.goncalomferreira.quicknote.attachments
 import android.net.Uri
 import java.io.InputStream
 
+internal enum class GalleryPickerMode { SINGLE, MULTIPLE }
+
 internal data class GalleryImageSource(val uri: Uri, val openStream: () -> InputStream?)
 
 internal enum class GalleryImportFailureReason {
