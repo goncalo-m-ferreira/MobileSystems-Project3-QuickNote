@@ -19,6 +19,7 @@ const databaseUrl = `postgresql://postgres:quicknote_test@127.0.0.1:${port}/quic
 process.env.DATABASE_URL = databaseUrl;
 const db = require('../src/db');
 const migration = readFileSync(join(__dirname, '../migrations/001_note_photos.sql'), 'utf8');
+const locationMigration = readFileSync(join(__dirname, '../migrations/002_note_location.sql'), 'utf8');
 const owner = { email: 'legacy-owner@example.invalid', password: 'synthetic-password' };
 const other = { email: 'new-user@example.invalid', password: 'synthetic-password' };
 let tempDirectory;
@@ -146,6 +147,7 @@ test('server starts after the manual migration and health is ready', async () =>
   await startServer();
   const health = await json('/health', 200);
   assert.equal(health.status, 'ok');
+  await db.query(locationMigration);
 });
 
 test('accounts can register, log in, authenticate with JWT and update profiles', async () => {
@@ -171,10 +173,13 @@ test('note CRUD, singular photo lifecycle and plural photo routes work on the re
   const path = await createNote('Original title');
   const note = (await json(path, 200, { token: ownerToken })).note;
   assert.equal(note.title, 'Original title');
+  assert.equal(note.location, null);
   const edited = await json(path, 200, {
-    method: 'PUT', token: ownerToken, data: { title: 'Edited title', content: 'Edited content' }
+    method: 'PUT', token: ownerToken,
+    data: { title: 'Edited title', content: 'Edited content', location: { latitude: 0, longitude: 0 } }
   });
   assert.equal(edited.note.title, 'Edited title');
+  assert.equal(edited.note.location, null);
   assert.equal((await json(path, 200, { token: ownerToken })).note.content, 'Edited content');
   assert.ok((await json('/notes', 200, { token: ownerToken })).notes.some(({ id }) => id === note.id));
   await json(path, 403, { token: otherToken });

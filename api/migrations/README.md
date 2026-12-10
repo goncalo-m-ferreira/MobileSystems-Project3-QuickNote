@@ -60,7 +60,13 @@ The existing note endpoints will eventually return `"location": null` for notes 
 | Valid location object | Save location | Replace location |
 | Invalid location object | HTTP 400 | HTTP 400 |
 
-Persist note text and location atomically in the existing note write operations. Older clients can continue omitting `location`. The current API is compatible with the additive schema. Location validation and response fields belong to the future API task.
+### Location model and validation
+
+`validateNoteLocation` preserves `undefined` and `null` as distinct values. For objects, it requires finite numeric coordinates in range and normalises an omitted address to null. Addresses use migration 002's exact Unicode whitespace set. The validator rejects empty or whitespace-only addresses, NUL characters, unpaired UTF-16 surrogates and strings longer than 500 Unicode code points. A supplementary character counts once. Valid address text, including leading and trailing spaces, is preserved. Invalid values raise `NoteLocationValidationError` with code `INVALID_NOTE_LOCATION` and messages that omit submitted values.
+
+`NoteModel` returns the nested `location` field, including for notes created before migration 002. It preserves the existing response fields and keeps the storage columns private. Creation and update store text and location together in one parameterised statement. An update that omits location leaves those columns out of the statement, so a concurrent text edit cannot overwrite a location update. The existing ownership filters and photo behaviour are preserved.
+
+Older clients can keep sending text-only requests. Existing HTTP note responses can include the nested field after migration 002, but the controllers still ignore incoming location fields. Task 3 must pass the request value into the model, distinguish omission from explicit null, map validation errors to HTTP 400 and verify the resulting route contract. The startup check still requires only migration 001. Apply migration 002 to any local database used by the updated model and keep this intermediate build off production.
 
 ### Production prerequisites
 
@@ -98,12 +104,12 @@ The photo suite checks legacy row preservation, byte-for-byte import, nullable M
 
 Both SQL suites passed on local PostgreSQL 18.7 using Docker Desktop and the `desktop-linux` context. The photo suite and the location suite each exited with status 0. The location prerequisites and rollback checks observed the two expected SQL failures. The container was removed after the runs.
 
-## Test the photo model and API
+## Test the backend
 
-Install the API's existing dependencies, then run the following from the repository root. Each suite uses a fresh database in the container. The photo endpoint suite mounts the note routes on local Express. The server regression suite launches the actual server entry point from an empty temporary directory.
+Install the API's existing dependencies, then run the following PowerShell commands from the repository root. The validation suite runs without database access. Each integration suite uses a fresh database and the explicit test port below. The photo endpoint suite mounts the note routes on local Express. The server regression suite launches the server entry point from an empty temporary directory.
 
 ```powershell
-$quickNotePg = docker --context desktop-linux run --detach --rm --publish '127.0.0.1::5432' --env POSTGRES_PASSWORD=quicknote_test --env POSTGRES_DB=quicknote_photo_model_test postgres:16
+$quickNotePg = docker --context desktop-linux run --detach --rm --pull never --publish '127.0.0.1::5432' --env POSTGRES_PASSWORD=quicknote_test --env POSTGRES_DB=quicknote_photo_model_test postgres:18
 if ($LASTEXITCODE -ne 0) { throw 'Could not start disposable PostgreSQL' }
 try {
     for ($attempt = 0; $attempt -lt 30; $attempt++) {
@@ -112,16 +118,23 @@ try {
         Start-Sleep -Seconds 1
     }
     $quickNoteBinding = docker --context desktop-linux port $quickNotePg 5432/tcp
-    if ($quickNoteBinding -notmatch '^127\.0\.0\.1:(\d+)$') { throw 'Expected a loopback-only PostgreSQL port' }
+    if ($LASTEXITCODE -ne 0 -or $quickNoteBinding -notmatch '^127\.0\.0\.1:(\d+)$') { throw 'Expected a loopback-only PostgreSQL port' }
     $env:QUICKNOTE_TEST_PG_PORT = $Matches[1]
-    docker --context desktop-linux exec $quickNotePg createdb -U postgres quicknote_photo_api_test
-    if ($LASTEXITCODE -ne 0) { throw 'Could not create API test database' }
-    docker --context desktop-linux exec $quickNotePg createdb -U postgres quicknote_server_test
-    if ($LASTEXITCODE -ne 0) { throw 'Could not create server test database' }
-    node --test api/test/notePhotoModel.test.js api/test/notePhotoRoutes.test.js api/test/serverRegression.test.js
-    if ($LASTEXITCODE -ne 0) { throw 'Photo integration tests failed' }
+    Write-Output "Verified PostgreSQL binding $quickNoteBinding"
+    docker --context desktop-linux exec $quickNotePg postgres --version
+    foreach ($quickNoteDatabase in @('quicknote_photo_api_test', 'quicknote_server_test', 'quicknote_location_model_test')) {
+        docker --context desktop-linux exec $quickNotePg createdb -h 127.0.0.1 -U postgres $quickNoteDatabase
+        if ($LASTEXITCODE -ne 0) { throw "Could not create disposable database $quickNoteDatabase" }
+    }
+    node --test api/test/noteLocation.test.js api/test/noteLocationModel.test.js api/test/notePhotoModel.test.js api/test/notePhotoRoutes.test.js api/test/serverRegression.test.js
+    if ($LASTEXITCODE -ne 0) { throw 'Node.js tests failed' }
 } finally {
     Remove-Item Env:QUICKNOTE_TEST_PG_PORT -ErrorAction SilentlyContinue
     docker --context desktop-linux stop $quickNotePg
+    $quickNoteRemaining = docker --context desktop-linux ps -a --filter "id=$quickNotePg" --format '{{.ID}}'
+    if ($LASTEXITCODE -ne 0 -or $quickNoteRemaining) { throw 'Could not verify container removal' }
+    Write-Output 'Disposable Node.js test container removed.'
 }
 ```
+
+Task 2 verification on PostgreSQL 18.7 and Node.js 24.11.1 passed all 31 Node.js tests, with zero failures and zero skips. This includes seven validation tests, six location model tests, four photo model tests, eight photo route tests and six server regression tests. The Node.js database binding was verified as loopback-only and the disposable container was removed. Both unchanged SQL migration suites also passed again in separate clean databases in a network-isolated PostgreSQL 18.7 container.
