@@ -618,6 +618,28 @@ class NoteEditorViewModelTest {
         assertNoGalleryScratch()
     }
 
+    @Test
+    fun viewingExactPendingKeyBlocksRepeatedOpensAndLeavesDraftAndAttachmentsAlone() = runBlocking {
+        val editor = editor()
+        val first = editor.attachments.addPendingAttachment(source, "image/jpeg")
+        val second = editor.attachments.addPendingAttachment(source, "image/jpeg")
+        val snapshot = editor.attachments.state.value
+        withContext(Dispatchers.Main) {
+            assertFalse(editor.beginPhotoViewing("local:missing"))
+            assertTrue(editor.beginPhotoViewing("local:${second.localId}"))
+            assertFalse(editor.beginPhotoViewing("local:${first.localId}"))
+            assertNull(editor.save("Draft title", "Draft body"))
+            assertNull(editor.removePending(first.localId))
+            assertNull(editor.beginCapture())
+            assertNull(editor.beginGallerySelection())
+            editor.endPhotoViewing()
+            assertTrue(editor.state.value.hasUnsavedText("Draft title", "Draft body"))
+            assertTrue(editor.canAddAttachment())
+        }
+        assertEquals(snapshot, editor.attachments.state.value)
+        assertTrue(events.isEmpty())
+    }
+
     private fun gallerySource(name: String, open: () -> InputStream?) =
         GalleryImageSource(Uri.parse("content://synthetic.gallery/$name"), open)
 

@@ -45,6 +45,14 @@ class SessionManager(context: Context) {
         return if (!displayName.isNullOrBlank()) displayName else null
     }
 
+    internal fun observePhotoViewerAccess(onChanged: () -> Unit): () -> Unit {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == null || key == KEY_JWT_TOKEN || key == KEY_USER_EMAIL) onChanged()
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
+    }
+
     fun clearSession() {
         prefs.edit()
             .remove(KEY_JWT_TOKEN)

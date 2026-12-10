@@ -50,6 +50,11 @@ import pt.goncalomferreira.quicknote.attachments.GalleryImportFailureReason
 import pt.goncalomferreira.quicknote.attachments.GalleryImportResult
 import pt.goncalomferreira.quicknote.attachments.GalleryPickerMode
 import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
+import pt.goncalomferreira.quicknote.attachments.PhotoViewerAccount
+import pt.goncalomferreira.quicknote.attachments.PhotoViewerDialogFragment
+import pt.goncalomferreira.quicknote.attachments.PhotoViewerImageLoader
+import pt.goncalomferreira.quicknote.attachments.PhotoViewerSource
+import pt.goncalomferreira.quicknote.attachments.PhotoViewerViewModel
 import pt.goncalomferreira.quicknote.attachments.decodeAttachment
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.auth.SessionManager
@@ -70,6 +75,9 @@ class NoteEditActivity : AppCompatActivity() {
     private lateinit var refreshButton: Button
     private lateinit var attachmentStrip: LinearLayout
     private lateinit var editor: NoteEditorViewModel
+    private lateinit var photoViewer: PhotoViewerViewModel
+    internal val photoViewerForDialog get() = if (::photoViewer.isInitialized) photoViewer else null
+    internal val photoViewerAttachmentState get() = editor.attachments.state
     private lateinit var sessionManager: SessionManager
     private lateinit var ownerEmail: String
 
@@ -152,6 +160,20 @@ class NoteEditActivity : AppCompatActivity() {
             finish()
             return
         }
+
+        val viewerLoader = PhotoViewerImageLoader(api, cache)
+        photoViewer = ViewModelProvider(this, object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
+                checkNotNull(modelClass.cast(PhotoViewerViewModel(
+                    extras.createSavedStateHandle(), attachments,
+                    {
+                        val email = accountSession.getUserEmail()
+                        val token = accountSession.getAuthorizationHeader()
+                        if (email != null && token != null) PhotoViewerAccount(email, token) else null
+                    },
+                    viewerLoader::load
+                )))
+        })[PhotoViewerViewModel::class.java]
 
         textInitialized = savedInstanceState?.getBoolean("textInitialized") ?: false
         enableEdgeToEdge()
@@ -370,6 +392,27 @@ class NoteEditActivity : AppCompatActivity() {
         }
     }
 
+    private fun openPhotoViewer(key: String) {
+        val fragments = supportFragmentManager
+        if (fragments.isStateSaved || fragments.findFragmentByTag(PhotoViewerDialogFragment.TAG) != null ||
+            !editor.beginPhotoViewing(key)
+        ) return
+        photoViewer.open(key)
+        try {
+            PhotoViewerDialogFragment().showNow(fragments, PhotoViewerDialogFragment.TAG)
+        } catch (_: IllegalStateException) {
+            closePhotoViewer()
+        }
+    }
+
+    internal fun closePhotoViewer() {
+        photoViewerForDialog?.close()
+        if (::editor.isInitialized) editor.endPhotoViewing()
+    }
+
+    internal fun observePhotoViewerAccess(onChanged: () -> Unit): () -> Unit =
+        sessionManager.observePhotoViewerAccess(onChanged)
+
     private fun renderRows(rows: List<AttachmentRow>, enabled: Boolean, canUndo: Boolean) {
         findViewById<View>(R.id.attachmentScroll).isVisible = rows.isNotEmpty()
         if (rows != renderedRows) {
@@ -381,6 +424,13 @@ class NoteEditActivity : AppCompatActivity() {
                 val caption = item.findViewById<TextView>(R.id.attachmentThumbnailStatus)
                 image.tag = row.key
                 image.alpha = if (row.marked) 0.45f else 1f
+                val viewerSource = when {
+                    row.marked -> null
+                    row.remoteId != null -> PhotoViewerSource.Remote(row.remoteId)
+                    row.localId != null && row.file != null -> PhotoViewerSource.Pending(row.localId, row.file)
+                    else -> null
+                }
+                image.bindPhotoViewerClick(viewerSource, ::openPhotoViewer)
                 image.contentDescription = getString(
                     when {
                         row.marked -> R.string.attachment_marked_description
@@ -412,6 +462,7 @@ class NoteEditActivity : AppCompatActivity() {
         }
         rows.forEachIndexed { index, row ->
             val item = attachmentStrip.getChildAt(index)
+            item.findViewById<ImageView>(R.id.attachmentThumbnail).isEnabled = enabled && !row.marked
             item.findViewById<Button>(R.id.attachmentItemAction).isEnabled = enabled && (!row.marked || canUndo)
             item.findViewById<Button>(R.id.attachmentItemRetry).isEnabled = enabled
         }
@@ -551,6 +602,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun startDictation() {
+        if (!::editor.isInitialized || editor.isViewingPhoto) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             Toast.makeText(
                 this,
@@ -623,7 +675,9 @@ class NoteEditActivity : AppCompatActivity() {
 
     private fun appendRecognizedText(recognizedText: String) {
         val note = editor.state.value
-        if (recognizedText.isBlank() || note.busy || note.capturePending || note.galleryPickerMode != null) return
+        if (recognizedText.isBlank() || editor.isViewingPhoto || note.busy || note.capturePending ||
+            note.galleryPickerMode != null
+        ) return
 
         val existingText = editTextConteudo.text.toString()
 
@@ -668,6 +722,12 @@ internal fun GalleryImportResult.feedback(resources: Resources): String = buildL
         add(resources.getQuantityString(R.plurals.gallery_skipped_duplicates, skippedDuplicates, skippedDuplicates))
     }
 }.joinToString(" ")
+
+internal fun ImageView.bindPhotoViewerClick(source: PhotoViewerSource?, open: (String) -> Unit) {
+    setOnClickListener(source?.let { photo -> View.OnClickListener { open(photo.key) } })
+    isClickable = source != null
+    isFocusable = source != null
+}
 
 internal fun applyNoteEditorInsets(view: View, insets: WindowInsetsCompat) {
     val safeArea = insets.getInsets(

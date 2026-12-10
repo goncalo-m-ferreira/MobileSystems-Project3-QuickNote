@@ -42,7 +42,7 @@ The ViewModel processes one source at a time off the main thread as part of the 
 
 The ViewModel retains the pending picker mode and blocks capture, save and attachment edits while waiting. Cancellation clears that gate without a message. The Activity consumes each import summary once through its lifecycle-aware state collector. It shows a brief message for success and a dismissible summary with reasons and counts if selections failed or were skipped. Imported photos share the same thumbnail strip as camera photos and are uploaded only by Save note. Rotation retains the ViewModel and active import. Process death or cache eviction can interrupt unsaved imports. No persistent URI grants or broad media permissions are requested.
 
-## Full-screen photo viewer foundation
+## Full-screen photo viewer
 
 The viewer opens an ordered snapshot of the editor's visible attachments. It uses `remote:<photoId>` and `local:<localId>` keys. Remote IDs remain decimal strings, and pending entries refer to the editor's existing private files, including uploads with an uncertain outcome. Remote entries marked for deletion are excluded. Viewing never queues an upload, changes editor state or removes an original file.
 
@@ -52,13 +52,28 @@ The viewer serialises loads and retains only the current decoded bitmap. Selecti
 
 Bind one viewer ViewModel to the existing editor attachment ViewModel. Supply a current account and bearer header through an application-scoped session accessor. The viewer checks the live editor session, account and bound note before a request, after loading and before returning a bitmap. The UI should call `validateSession()` when resumed and obtain the visible image through `bitmapFor(key)`. Clear the image when the selection or access changes and drop view references when the viewer closes.
 
-### Viewer UI follow-up
+### Viewer interface and gestures
 
-Use an Activity-scoped ViewModel with a full-screen DialogFragment so the editor keeps its draft and staged attachments. Open from an explicit thumbnail tap with its stable key and let the existing ViewModel restore selection after rotation. Close the viewer without finishing the editor. Provide horizontal swipe and accessible previous and next actions. Load only the selected page and release the old page's bitmap when selection changes. Gradle currently resolves ViewPager2 1.0.0 on the compile classpath and 1.1.0-beta02 at runtime, alongside RecyclerView 1.4.0. Both classpaths expose the core paging API. If the UI needs a consistent explicit version, evaluate `androidx.viewpager2:viewpager2:1.1.0` in the UI task and test paging and insets there. See the [AndroidX ViewPager2 release notes](https://developer.android.com/jetpack/androidx/releases/viewpager2).
+Tapping a visible thumbnail opens a full-screen DialogFragment at that exact stable key. The close button and system Back return to the same editor with its title, content and pending attachment changes intact. The editor operation gate rejects repeat opens and blocks camera, gallery, save and attachment mutations while the viewer is open. The dialog keeps controls inside system bar and display cut-out insets.
 
-Use `ScaleGestureDetector` for pinch-to-zoom and `GestureDetector` for double-tap. Apply a clamped image matrix for scaling and panning. Reserve horizontal gestures for image panning while zoomed, then hand them back to page navigation at the base scale. Reset zoom and translation when the photo changes or the viewer closes.
+ViewPager2 renders a fixed snapshot of the editor collection. The selected key in the Activity-scoped ViewModel determines the page. Pager callbacks only select a different key, and the previous and next controls stop at the ends. Offscreen pages hold no full-size bitmap. Selection changes, view recycling, stopping and view destruction drop the view's bitmap references. Actual dismissal also clears the ViewModel's bitmap and cancels its request. The Activity-scoped ViewModel retains the selected key across rotation. The replacement dialog view restores that page and resets zoom to fit.
+
+The image matrix fits the photo without cropping. Pinch scales around the gesture focal point between 1× and 4×. Double-tap toggles between fit and 2.5×. Panning is clamped to image bounds. The image intercepts multi-pointer gestures and dragging while zoomed, with paging available again at base scale. Previous and next controls work while zoomed. Changing pages resets image scale and translation.
+
+Session preference changes and note-state changes revalidate access in the visible viewer. Signing out, replacing the authenticated session or changing the bound note clears the image. Saved state holds identifiers only. After process death the viewer shows a session error if it cannot recover its editing session. The underlying Retrofit call remains cancellable after headers arrive. Cancelling an obsolete load cancels the call, allowing a stalled socket read to exit while the shared loader closes the body and deletes the scratch file.
+
+ViewPager2 is explicitly declared as `androidx.viewpager2:viewpager2:1.1.0` in the version catalogue. Gradle `dependencyInsight` confirmed 1.1.0 on both debug compile and runtime classpaths. The existing RecyclerView version remains 1.4.0. Zoom uses the Android framework gesture detectors.
+
+### Task 3 physical-device checklist
+
+- Tap the first, middle and last remote and pending thumbnails. Include a note with one photo and a photo marked for deletion. Check the counter, available arrows and exact starting photo. Close with the button and system Back and confirm the draft text, pending additions and pending deletions remain.
+- Swipe both directions at fit scale. Pinch and double-tap near the edge, pan in both axes while zoomed, and check that dragging does not page. Use the arrows while zoomed, then confirm the next photo starts fitted. Repeat in portrait and landscape with wide and tall images.
+- Rotate during an image load and while zoomed. Verify the selected photo remains, zoom returns to fit and the viewer is still the only dialog. Check the close button and arrows around the cut-out and with gesture navigation.
+- With an isolated backend, try a stalled download and page away or close. Check that the next image can load. Try a missing photo, invalid image and failed connection, then verify Retry, session expiry and that no stale image remains visible.
 
 ## Regression results
+
+The viewer UI passed `assembleDebug` and all 54 connected tests on the API 35 emulator only. The JVM test task had no sources. Seven added tests cover exact thumbnail selection, pager and button navigation, the counter and boundaries, loading and retry feedback, image reference clearing, the editor operation gate, and fit, zoom, panning and pointer changes. A retained-selection test recreates the dialog content with the same ViewModel. The stream tests use a synthetic response that blocks until `Call.cancel()`, covering rapid paging, closing during a read and scratch-file cleanup. Cancellation over a real stalled socket and the physical-device gestures and window behaviour remain manual checks.
 
 The viewer foundation debug build succeeded and all 47 connected tests passed on the API 35 emulator only. Seven new tests cover source ordering, large string IDs, navigation, local and streamed decoding, missing and invalid files, retry, cancellation and scratch cleanup, session restoration and isolation. The existing 40 tests also passed. The JVM test task had no sources.
 

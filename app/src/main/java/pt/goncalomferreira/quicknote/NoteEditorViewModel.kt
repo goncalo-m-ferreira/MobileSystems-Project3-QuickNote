@@ -30,6 +30,7 @@ import pt.goncalomferreira.quicknote.attachments.InvalidAttachmentImage
 import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
 import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
 import pt.goncalomferreira.quicknote.attachments.prepareGalleryPhoto
+import pt.goncalomferreira.quicknote.attachments.viewerSources
 import pt.goncalomferreira.quicknote.data.NoteDao
 import pt.goncalomferreira.quicknote.model.Note
 import pt.goncalomferreira.quicknote.network.ApiClient
@@ -85,6 +86,8 @@ internal class NoteEditorViewModel(
     ))
     val state = mutableState.asStateFlow()
     private var galleryResultReceived = false
+    var isViewingPhoto = false
+        private set
 
     init {
         if (saved.get<String>("owner") != null && saved.get<String>("owner") != ownerEmail) {
@@ -116,6 +119,21 @@ internal class NoteEditorViewModel(
 
     fun belongsToAccount(account: String): Boolean = account == ownerEmail
 
+    fun beginPhotoViewing(key: String): Boolean {
+        val note = state.value
+        val photos = attachments.state.value
+        if (!note.ready || note.busy || note.capturePending || note.galleryPickerMode != null ||
+            note.exit != null || photos.isBusy || tokenForOwner() == null || isViewingPhoto ||
+            photos.viewerSources().none { it.key == key }
+        ) return false
+        isViewingPhoto = true
+        return true
+    }
+
+    fun endPhotoViewing() {
+        isViewingPhoto = false
+    }
+
     fun beginCapture(): File? {
         if (!canAddAttachment()) return null
         return try {
@@ -133,7 +151,7 @@ internal class NoteEditorViewModel(
     fun canAddAttachment(): Boolean {
         val current = state.value
         val photos = attachments.state.value
-        return canStageAttachments() && tokenForOwner() != null && !current.busy && !photos.isBusy &&
+        return !isViewingPhoto && canStageAttachments() && tokenForOwner() != null && !current.busy && !photos.isBusy &&
             !current.capturePending && current.galleryPickerMode == null && current.exit == null &&
             photos.effectiveCount < 10 && !hasUncertainUpload()
     }
@@ -471,7 +489,7 @@ internal class NoteEditorViewModel(
     private fun runOperation(
         allowExternalSelection: Boolean = false,
         block: suspend () -> Unit
-    ) = if (state.value.busy || (!allowExternalSelection &&
+    ) = if (isViewingPhoto || state.value.busy || (!allowExternalSelection &&
         (state.value.capturePending || state.value.galleryPickerMode != null)) ||
         state.value.exit != null || attachments.state.value.isBusy
     ) null else {

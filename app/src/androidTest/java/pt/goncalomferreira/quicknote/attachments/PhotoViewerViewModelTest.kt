@@ -2,12 +2,21 @@ package pt.goncalomferreira.quicknote.attachments
 
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.os.SystemClock
+import android.view.ContextThemeWrapper
+import android.view.LayoutInflater
+import android.view.MotionEvent
+import android.view.View
+import android.widget.ImageView
+import android.widget.TextView
 import android.media.ExifInterface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import androidx.recyclerview.widget.RecyclerView
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.viewpager2.widget.ViewPager2
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -16,23 +25,31 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import okhttp3.MediaType
+import okhttp3.Request
 import okhttp3.ResponseBody
 import okio.Buffer
 import okio.BufferedSource
 import okio.ForwardingSource
 import okio.Okio
+import okio.Timeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import pt.goncalomferreira.quicknote.R
+import pt.goncalomferreira.quicknote.bindPhotoViewerClick
 import pt.goncalomferreira.quicknote.network.ApiPhoto
 import pt.goncalomferreira.quicknote.network.ApiService
 import pt.goncalomferreira.quicknote.network.PhotosResponse
+import retrofit2.Call
+import retrofit2.Callback
 import retrofit2.Response
 import java.io.File
+import java.io.IOException
 import java.lang.reflect.Proxy
 import java.util.UUID
+import java.util.concurrent.Semaphore
 import java.util.concurrent.atomic.AtomicBoolean
 
 private const val OWNER = "viewer@example.invalid"
@@ -190,12 +207,21 @@ class PhotoViewerViewModelTest {
         val entered = CompletableDeferred<Unit>()
         val obsoleteClosed = AtomicBoolean()
         val currentClosed = AtomicBoolean()
+        val cancelled = AtomicBoolean()
+        val waitingForCancel = Semaphore(0)
+        api.onCancel = { id ->
+            if (id == "1") {
+                cancelled.set(true)
+                waitingForCancel.release()
+            }
+        }
         val bytes = png.readBytes()
         api.download = { id ->
             if (id == "1") {
                 Response.success(trackedBody(bytes, obsoleteClosed) {
                     entered.complete(Unit)
-                    Thread.sleep(30_000)
+                    waitingForCancel.acquireUninterruptibly()
+                    throw IOException("Synthetic socket cancelled")
                 })
             } else {
                 Response.success(trackedBody(bytes, currentClosed))
@@ -203,13 +229,18 @@ class PhotoViewerViewModelTest {
         }
         val viewer = viewer(editor())
         withContext(Dispatchers.Main) { viewer.open("remote:1") }
-        withTimeout(5_000) { entered.await() }
-        assertTrue(cache.listFiles()!!.any { it.name.startsWith("note-attachment-image-") })
-        withContext(Dispatchers.Main) {
-            viewer.next()
-            viewer.next()
+        try {
+            withTimeout(5_000) { entered.await() }
+            assertTrue(cache.listFiles()!!.any { it.name.startsWith("note-attachment-image-") })
+            withContext(Dispatchers.Main) {
+                viewer.next()
+                viewer.next()
+            }
+            awaitReady(viewer)
+            assertTrue(cancelled.get())
+        } finally {
+            waitingForCancel.release()
         }
-        awaitReady(viewer)
         withContext(Dispatchers.Main) {
             assertEquals("remote:3", viewer.state.value.currentKey)
             assertNull(viewer.bitmapFor("remote:1"))
@@ -278,6 +309,174 @@ class PhotoViewerViewModelTest {
         assertTrue(pending.file.exists())
     }
 
+    @Test
+    fun thumbnailClickOpensExactPageAndPagerAndControlsShareSelection() = runBlocking {
+        api.photos = listOf(photo(BIG_ID, 0), photo("2", 1))
+        api.download = { Response.success(trackedBody(png.readBytes(), AtomicBoolean())) }
+        val attachments = editor()
+        val staged = attachments.addPendingAttachment(png, "image/png")
+        val snapshot = attachments.state.value
+        val viewer = viewer(attachments)
+        val root = withContext(Dispatchers.Main) {
+            val root = viewerLayout()
+            val thumb = inflater().inflate(R.layout.item_note_attachment, null)
+                .findViewById<ImageView>(R.id.attachmentThumbnail)
+            thumb.bindPhotoViewerClick(PhotoViewerSource.Pending(staged.localId, staged.file), viewer::open)
+            assertTrue(thumb.performClick())
+            assertEquals("local:${staged.localId}", viewer.state.value.currentKey)
+            root
+        }
+        awaitReady(viewer)
+        val binding = withContext(Dispatchers.Main) {
+            PhotoViewerContent(root, viewer) { viewer.close() }.also {
+                it.render()
+                layout(root)
+                val pager = root.findViewById<ViewPager2>(R.id.photoViewerPager)
+                assertEquals(2, pager.currentItem)
+                assertEquals(root.context.getString(R.string.photo_viewer_counter, 3, 3),
+                    root.findViewById<TextView>(R.id.photoViewerCounter).text.toString())
+                assertFalse(root.findViewById<View>(R.id.photoViewerNext).isEnabled)
+                val list = pager.getChildAt(0) as RecyclerView
+                val image = checkNotNull(list.findViewHolderForAdapterPosition(2)).itemView as ZoomableImageView
+                doubleTap(image)
+                assertFalse(pager.isUserInputEnabled)
+                root.findViewById<View>(R.id.photoViewerPrevious).performClick()
+                assertEquals("remote:2", viewer.state.value.currentKey)
+                it.render()
+                assertTrue(pager.isUserInputEnabled)
+                assertNull(image.drawable)
+                assertNull(viewer.bitmapFor("local:${staged.localId}"))
+            }
+        }
+        awaitReady(viewer)
+        withContext(Dispatchers.Main) {
+            binding.render()
+            val pager = root.findViewById<ViewPager2>(R.id.photoViewerPager)
+            pager.setCurrentItem(0, false)
+            assertEquals("remote:$BIG_ID", viewer.state.value.currentKey)
+            binding.release()
+            // A replacement view uses the retained key and never opens a new collection.
+            val recreated = viewerLayout()
+            val secondBinding = PhotoViewerContent(recreated, viewer) { viewer.close() }
+            secondBinding.render()
+            layout(recreated)
+            assertEquals(0, recreated.findViewById<ViewPager2>(R.id.photoViewerPager).currentItem)
+            assertFalse(recreated.findViewById<View>(R.id.photoViewerPrevious).isEnabled)
+            recreated.findViewById<View>(R.id.photoViewerClose).performClick()
+            assertEquals(PhotoViewerStatus.Closed, viewer.state.value.status)
+            // A restored dialog without its editor session still offers a way back.
+            secondBinding.render()
+            assertEquals(View.VISIBLE, recreated.findViewById<View>(R.id.photoViewerError).visibility)
+            secondBinding.release()
+            assertEquals(snapshot, attachments.state.value)
+        }
+    }
+
+    @Test
+    fun singlePageShowsLoadingRetryAndClearsImageAfterSessionChange() = runBlocking {
+        api.photos = listOf(photo(BIG_ID, 0))
+        api.download = {
+            if (api.downloads.size == 1) Response.error(503, trackedBody(byteArrayOf(1), AtomicBoolean()))
+            else Response.success(trackedBody(png.readBytes(), AtomicBoolean()))
+        }
+        val viewer = viewer(editor())
+        val root = withContext(Dispatchers.Main) { viewerLayout() }
+        val binding = withContext(Dispatchers.Main) {
+            PhotoViewerContent(root, viewer) { viewer.close() }.also {
+                viewer.open("remote:$BIG_ID")
+                it.render()
+                assertEquals(View.VISIBLE, root.findViewById<View>(R.id.photoViewerProgress).visibility)
+                assertEquals(View.GONE, root.findViewById<View>(R.id.photoViewerPrevious).visibility)
+                assertEquals(View.GONE, root.findViewById<View>(R.id.photoViewerNext).visibility)
+            }
+        }
+        assertEquals(PhotoViewerError.DOWNLOAD_FAILED, awaitFailure(viewer))
+        withContext(Dispatchers.Main) {
+            binding.render()
+            assertEquals(View.VISIBLE, root.findViewById<View>(R.id.photoViewerError).visibility)
+            root.findViewById<View>(R.id.photoViewerRetry).performClick()
+        }
+        awaitReady(viewer)
+        withContext(Dispatchers.Main) {
+            binding.render()
+            layout(root)
+            val pager = root.findViewById<ViewPager2>(R.id.photoViewerPager)
+            val list = pager.getChildAt(0) as RecyclerView
+            val image = checkNotNull(list.findViewHolderForAdapterPosition(0)).itemView as ZoomableImageView
+            assertNotNull(image.drawable)
+            account = PhotoViewerAccount(OWNER, "Bearer replacement-session")
+            binding.render()
+            assertNull(image.drawable)
+            assertEquals(View.VISIBLE, root.findViewById<View>(R.id.photoViewerError).visibility)
+            assertEquals(View.GONE, root.findViewById<View>(R.id.photoViewerRetry).visibility)
+            binding.release()
+        }
+    }
+
+    @Test
+    fun closingViewerCancelsStalledResponseAndClearsScratchFiles() = runBlocking {
+        api.photos = listOf(photo(BIG_ID, 0))
+        val entered = CompletableDeferred<Unit>()
+        val bodyClosed = CompletableDeferred<Unit>()
+        val waitingForCancel = Semaphore(0)
+        val cancelled = AtomicBoolean()
+        api.onCancel = {
+            cancelled.set(true)
+            waitingForCancel.release()
+        }
+        val bytes = png.readBytes()
+        api.download = {
+            Response.success(trackedBody(bytes, AtomicBoolean(), onClose = { bodyClosed.complete(Unit) }) {
+                entered.complete(Unit)
+                waitingForCancel.acquireUninterruptibly()
+                throw IOException("Synthetic socket cancelled")
+            })
+        }
+        val viewer = viewer(editor())
+        withContext(Dispatchers.Main) { viewer.open("remote:$BIG_ID") }
+        try {
+            withTimeout(5_000) { entered.await() }
+            withContext(Dispatchers.Main) {
+                viewer.close()
+                assertNull(viewer.bitmapFor("remote:$BIG_ID"))
+            }
+            withTimeout(5_000) { bodyClosed.await() }
+            assertTrue(cancelled.get())
+            assertNoScratch()
+        } finally {
+            waitingForCancel.release()
+        }
+    }
+
+    private fun doubleTap(image: ZoomableImageView) {
+        val now = SystemClock.uptimeMillis()
+        for (down in listOf(now, now + 100)) {
+            for ((action, time) in listOf(MotionEvent.ACTION_DOWN to down, MotionEvent.ACTION_UP to down + 20)) {
+                val event = MotionEvent.obtain(down, time, action, image.width / 2f, image.height / 2f, 0)
+                try {
+                    assertTrue(image.onTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+        }
+    }
+
+    private fun inflater(): LayoutInflater {
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        return LayoutInflater.from(ContextThemeWrapper(app, R.style.Theme_QuickNote))
+    }
+
+    private fun viewerLayout(): View = inflater().inflate(R.layout.dialog_photo_viewer, null)
+
+    private fun layout(root: View) {
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(480, View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(800, View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, 480, 800)
+    }
+
     private suspend fun editor(noteId: Long? = NOTE_ID): NoteAttachmentViewModel {
         val editor = withContext(Dispatchers.Main) {
             obtain { NoteAttachmentViewModel(api, cache, OWNER, noteId) }
@@ -329,7 +528,12 @@ class PhotoViewerViewModelTest {
 private fun photo(id: String, order: Int, noteId: Long = NOTE_ID) =
     ApiPhoto(id, noteId, null, order, "2026-12-10T00:00:00.000Z")
 
-private fun trackedBody(bytes: ByteArray, closed: AtomicBoolean, beforeRead: () -> Unit = {}): ResponseBody {
+private fun trackedBody(
+    bytes: ByteArray,
+    closed: AtomicBoolean,
+    onClose: () -> Unit = {},
+    beforeRead: () -> Unit = {}
+): ResponseBody {
     val source = Okio.buffer(object : ForwardingSource(Buffer().write(bytes)) {
         override fun read(sink: Buffer, byteCount: Long): Long {
             beforeRead()
@@ -339,6 +543,7 @@ private fun trackedBody(bytes: ByteArray, closed: AtomicBoolean, beforeRead: () 
         override fun close() {
             closed.set(true)
             super.close()
+            onClose()
         }
     })
     return object : ResponseBody() {
@@ -357,6 +562,7 @@ private class ViewerApi : ApiService by rejectUnexpected {
     var photos: List<ApiPhoto> = emptyList()
     val downloads = mutableListOf<Pair<Long, String>>()
     var download: (String) -> Response<ResponseBody> = { error("Unexpected download") }
+    var onCancel: (String) -> Unit = {}
 
     override suspend fun getNotePhotos(token: String, id: Long): Response<PhotosResponse> {
         assertEquals(TOKEN, token)
@@ -364,10 +570,29 @@ private class ViewerApi : ApiService by rejectUnexpected {
         return Response.success(PhotosResponse(photos))
     }
 
-    override suspend fun getNoteAttachment(token: String, id: Long, photoId: String): Response<ResponseBody> {
+    override fun openNoteAttachment(token: String, id: Long, photoId: String): Call<ResponseBody> {
         assertEquals(TOKEN, token)
         assertEquals(NOTE_ID, id)
-        downloads += id to photoId
-        return download(photoId)
+        return object : Call<ResponseBody> {
+            private val cancelled = AtomicBoolean()
+            private var executed = false
+
+            override fun execute(): Response<ResponseBody> {
+                executed = true
+                downloads += id to photoId
+                return download(photoId)
+            }
+
+            override fun cancel() {
+                if (cancelled.compareAndSet(false, true)) onCancel(photoId)
+            }
+
+            override fun isCanceled(): Boolean = cancelled.get()
+            override fun isExecuted(): Boolean = executed
+            override fun enqueue(callback: Callback<ResponseBody>) = error("Use the synchronous test response")
+            override fun request(): Request = Request.Builder().url("https://synthetic.invalid/").build()
+            override fun timeout(): Timeout = Timeout.NONE
+            override fun clone(): Call<ResponseBody> = openNoteAttachment(token, id, photoId)
+        }
     }
 }

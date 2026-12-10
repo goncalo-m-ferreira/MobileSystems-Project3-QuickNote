@@ -30,6 +30,7 @@ internal class PhotoViewerViewModel(
     private var currentBitmap: Bitmap? = null
     private var sources = emptyList<PhotoViewerSource>()
     private var boundNoteId: Long? = null
+    private var boundAuthorizationHeader: String? = null
     private var isOpen = false
 
     init {
@@ -47,7 +48,8 @@ internal class PhotoViewerViewModel(
     @MainThread
     fun open(key: String) {
         clear(PhotoViewerStatus.Closed)
-        if (authenticatedAccount() == null) {
+        val account = authenticatedAccount()
+        if (account == null) {
             clear(PhotoViewerStatus.Failed(PhotoViewerError.SESSION_UNAVAILABLE))
             return
         }
@@ -60,6 +62,7 @@ internal class PhotoViewerViewModel(
         }
         isOpen = true
         boundNoteId = snapshot.remoteNoteId
+        boundAuthorizationHeader = account.bearerHeader
         saved["viewerSessionId"] = attachments.sessionId
         saved["viewerNoteId"] = boundNoteId
         mutableState.value = PhotoViewerState(photoKeys = sources.map { it.key })
@@ -98,7 +101,10 @@ internal class PhotoViewerViewModel(
     @MainThread
     fun validateSession(): Boolean {
         if (!isOpen) return false
-        if (authenticatedAccount() != null && attachments.state.value.remoteNoteId == boundNoteId) return true
+        val account = authenticatedAccount()
+        if (account != null && account.bearerHeader == boundAuthorizationHeader &&
+            attachments.state.value.remoteNoteId == boundNoteId
+        ) return true
         clear(PhotoViewerStatus.Failed(PhotoViewerError.SESSION_UNAVAILABLE))
         return false
     }
@@ -145,6 +151,7 @@ internal class PhotoViewerViewModel(
         currentBitmap = null
         sources = emptyList()
         boundNoteId = null
+        boundAuthorizationHeader = null
         isOpen = false
         saved.remove<String>("viewerSessionId")
         saved.remove<Long>("viewerNoteId")

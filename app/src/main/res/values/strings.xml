@@ -165,4 +165,16 @@
     <string name="error_display_name_length">Your display name must be between 2 and 20 characters long.</string>
     <string name="error_fetch_account">Could not load your account details.</string>
     <string name="error_update_profile">Could not update your profile.</string>
+    <string name="photo_viewer_close">Close photo viewer</string>
+    <string name="photo_viewer_previous">Previous photo</string>
+    <string name="photo_viewer_next">Next photo</string>
+    <string name="photo_viewer_counter">%1$d / %2$d</string>
+    <string name="photo_viewer_position">Photo %1$d of %2$d</string>
+    <string name="photo_viewer_loading">Loading photo</string>
+    <string name="photo_viewer_retry">Retry</string>
+    <string name="photo_viewer_session_error">This editing session is no longer available.</string>
+    <string name="photo_viewer_missing_error">This photo is no longer available.</string>
+    <string name="photo_viewer_invalid_error">This photo could not be decoded.</string>
+    <string name="photo_viewer_auth_error">Your session has expired. Sign in again to view this photo.</string>
+    <string name="photo_viewer_download_error">Could not load this photo. Check your connection and try again.</string>
 </resources>
