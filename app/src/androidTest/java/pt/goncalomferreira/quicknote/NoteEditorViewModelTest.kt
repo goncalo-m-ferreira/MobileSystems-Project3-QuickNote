@@ -2,6 +2,8 @@ package pt.goncalomferreira.quicknote
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.net.Uri
 import android.media.ExifInterface
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
@@ -11,6 +13,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -29,6 +32,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import pt.goncalomferreira.quicknote.attachments.AttachmentProblemKind
+import pt.goncalomferreira.quicknote.attachments.GalleryImageSource
+import pt.goncalomferreira.quicknote.attachments.GalleryImportFailure
+import pt.goncalomferreira.quicknote.attachments.GalleryImportFailureReason
+import pt.goncalomferreira.quicknote.attachments.MAX_GALLERY_SOURCE_BYTES
 import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
@@ -44,6 +51,8 @@ import pt.goncalomferreira.quicknote.network.PhotosResponse
 import retrofit2.Response
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
+import java.io.RandomAccessFile
 import java.lang.reflect.Proxy
 import java.net.SocketTimeoutException
 import java.util.UUID
@@ -280,6 +289,180 @@ class NoteEditorViewModelTest {
         assertEquals(1024, bounds.outHeight)
         assertEquals("image/jpeg", bounds.outMimeType)
         assertTrue(output.length() in 1..5 * 1024 * 1024L)
+    }
+
+    @Test
+    @Suppress("DEPRECATION")
+    fun importsJpegPngAndWebpAndContinuesAfterInvalidAndUnreadableSelections() = runBlocking {
+        val editor = editor()
+        val png = File(cache, "transparent.png")
+        val webp = File(cache, "sample.webp")
+        val transparent = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        try {
+            png.outputStream().use { assertTrue(transparent.compress(Bitmap.CompressFormat.PNG, 100, it)) }
+            webp.outputStream().use { assertTrue(transparent.compress(Bitmap.CompressFormat.WEBP, 80, it)) }
+        } finally {
+            transparent.recycle()
+        }
+        var failedStreamClosed = false
+        val unreadable = gallerySource("unreadable") {
+            object : InputStream() {
+                override fun read(): Int = throw IOException("Synthetic read failure")
+                override fun close() { failedStreamClosed = true }
+            }
+        }
+        val jpeg = gallerySource("jpeg", source::inputStream)
+        val attempted = listOf(
+            jpeg,
+            gallerySource("invalid") { byteArrayOf(1, 2, 3).inputStream() },
+            gallerySource("png", png::inputStream),
+            unreadable,
+            gallerySource("empty") { byteArrayOf().inputStream() },
+            gallerySource("webp", webp::inputStream),
+            gallerySource("jpeg") { error("Duplicate source must not be opened") }
+        )
+        withContext(Dispatchers.Main) { checkNotNull(editor.importGalleryImages(attempted)) }.join()
+
+        val result = checkNotNull(editor.state.value.galleryImportResult)
+        assertEquals(3, result.imported)
+        assertEquals(1, result.skippedDuplicates)
+        assertEquals(0, result.skippedForCapacity)
+        assertEquals(listOf(
+            GalleryImportFailure(2, GalleryImportFailureReason.INVALID_IMAGE),
+            GalleryImportFailure(4, GalleryImportFailureReason.READ_OR_PREPARATION_FAILED),
+            GalleryImportFailure(5, GalleryImportFailureReason.INVALID_IMAGE)
+        ), result.failures)
+        assertTrue(failedStreamClosed)
+        val pending = editor.attachments.state.value.pendingUploads
+        assertTrue(pending.all { it.mimeType == "image/jpeg" && it.file.length() in 1..5 * 1024 * 1024L })
+        assertTrue(png.delete())
+        assertTrue(webp.delete())
+        for (photo in pending.drop(1)) {
+            val bitmap = checkNotNull(BitmapFactory.decodeFile(photo.file.path))
+            try {
+                assertEquals(Color.WHITE, bitmap.getPixel(10, 10))
+            } finally {
+                bitmap.recycle()
+            }
+        }
+        assertTrue(events.isEmpty())
+        assertNoGalleryScratch()
+    }
+
+    @Test
+    fun resizesLargeSourceAppliesExifAndReportsOversizeWithoutLosingSuccess() = runBlocking {
+        val editor = editor()
+        val jpeg = File(cache, "large-source.jpg")
+        writeJpeg(jpeg, 2048, 1024)
+        ExifInterface(jpeg.path).apply {
+            setAttribute(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_ROTATE_90.toString())
+            saveAttributes()
+        }
+        RandomAccessFile(jpeg, "rw").use { it.setLength(6 * 1024 * 1024L) }
+        var bytesRead = 0L
+        var oversizeClosed = false
+        val oversize = gallerySource("oversize") {
+            object : InputStream() {
+                override fun read(): Int = 0
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    bytesRead += length
+                    return length
+                }
+                override fun close() { oversizeClosed = true }
+            }
+        }
+        withContext(Dispatchers.Main) {
+            checkNotNull(editor.importGalleryImages(listOf(oversize, gallerySource("large", jpeg::inputStream))))
+        }.join()
+
+        val result = checkNotNull(editor.state.value.galleryImportResult)
+        assertEquals(1, result.imported)
+        assertEquals(listOf(GalleryImportFailure(1, GalleryImportFailureReason.SOURCE_TOO_LARGE)), result.failures)
+        assertTrue(bytesRead in MAX_GALLERY_SOURCE_BYTES + 1..MAX_GALLERY_SOURCE_BYTES + DEFAULT_BUFFER_SIZE)
+        assertTrue(oversizeClosed)
+        val staged = editor.attachments.state.value.pendingUploads.single().file
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(staged.path, bounds)
+        assertEquals(512, bounds.outWidth)
+        assertEquals(1024, bounds.outHeight)
+        assertTrue(staged.length() in 1..5 * 1024 * 1024L)
+        assertNoGalleryScratch()
+    }
+
+    @Test
+    fun batchUsesEffectiveCapacityAndReportsUnopenedSelections() = runBlocking {
+        dao.note = Note(id = LOCAL_ID, title = "Title", content = "Content", remoteId = REMOTE_ID, ownerEmail = OWNER)
+        api.photos = (0 until 10).map { ApiPhoto("${9007199254740993L + it}", REMOTE_ID, null, it, api.updatedAt) }
+        val editor = editor(initialLocalId = LOCAL_ID)
+        withContext(Dispatchers.Main) { checkNotNull(editor.markForDeletion(api.photos.first().id)) }.join()
+        val original = gallerySource("fit", source::inputStream)
+        val overflow = gallerySource("overflow") { error("No capacity to open this source") }
+        withContext(Dispatchers.Main) {
+            checkNotNull(editor.importGalleryImages(listOf(original, overflow, original, overflow)))
+        }.join()
+        val result = checkNotNull(editor.state.value.galleryImportResult)
+        assertEquals(1, result.imported)
+        assertEquals(1, result.skippedForCapacity)
+        assertEquals(2, result.skippedDuplicates)
+        assertEquals(10, editor.attachments.state.value.effectiveCount)
+        assertEquals(REMOTE_ID, editor.attachments.state.value.remoteNoteId)
+        assertEquals(listOf("list"), events)
+        assertNoGalleryScratch()
+    }
+
+    @Test
+    fun cancellationClosesSourceAndBlocksOverlappingEditorActions() = runBlocking {
+        val editor = editor()
+        val entered = CompletableDeferred<Unit>()
+        var closed = false
+        val blocking = gallerySource("blocking") {
+            object : InputStream() {
+                override fun read(): Int {
+                    entered.complete(Unit)
+                    Thread.sleep(30_000)
+                    return -1
+                }
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int = read()
+                override fun close() { closed = true }
+            }
+        }
+        val job = withContext(Dispatchers.Main) { checkNotNull(editor.importGalleryImages(listOf(blocking))) }
+        withTimeout(5_000) { entered.await() }
+        withContext(Dispatchers.Main) {
+            assertNull(editor.save("Title", "Content"))
+            assertNull(editor.beginCapture())
+            assertNull(editor.importGalleryImages(listOf(blocking)))
+        }
+        withTimeout(5_000) { job.cancelAndJoin() }
+        assertTrue(closed)
+        assertFalse(editor.state.value.busy)
+        assertTrue(editor.attachments.state.value.pendingUploads.isEmpty())
+        assertNoGalleryScratch()
+    }
+
+    @Test
+    fun stagingFailureRemovesBothScratchFiles() = runBlocking {
+        val editor = withContext(Dispatchers.Main) {
+            val badStagingRoot = File(cache, "not-a-directory").apply { writeText("synthetic") }
+            NoteEditorViewModel(
+                SavedStateHandle(), dao, cache, OWNER, null, { "Bearer synthetic" },
+                NoteAttachmentViewModel(api, badStagingRoot, OWNER), api
+            )
+        }
+        withContext(Dispatchers.Main) {
+            checkNotNull(editor.importGalleryImages(listOf(gallerySource("jpeg", source::inputStream))))
+        }.join()
+        val result = checkNotNull(editor.state.value.galleryImportResult)
+        assertEquals(listOf(GalleryImportFailure(1, GalleryImportFailureReason.STAGING_FAILED)), result.failures)
+        assertTrue(editor.attachments.state.value.pendingUploads.isEmpty())
+        assertNoGalleryScratch()
+    }
+
+    private fun gallerySource(name: String, open: () -> InputStream?) =
+        GalleryImageSource(Uri.parse("content://synthetic.gallery/$name"), open)
+
+    private fun assertNoGalleryScratch() {
+        assertFalse(cache.listFiles()!!.any { it.name.startsWith("gallery-") })
     }
 
     private suspend fun editor(saved: SavedStateHandle = SavedStateHandle(), initialLocalId: Long? = null): NoteEditorViewModel {

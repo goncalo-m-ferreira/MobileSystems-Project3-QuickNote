@@ -2,6 +2,8 @@ package pt.goncalomferreira.quicknote.attachments
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.media.ExifInterface
 import kotlinx.coroutines.Dispatchers
@@ -15,18 +17,64 @@ import java.io.File
 import java.io.IOException
 
 private const val MAX_PHOTO_BYTES = 5 * 1024 * 1024L
-private const val CAMERA_DIMENSION = 1024
+private const val PREPARED_DIMENSION = 1024
+internal const val MAX_GALLERY_SOURCE_BYTES = 25 * 1024 * 1024L
+
+internal class InvalidAttachmentImage : IOException("The source is not a decodable image.")
+internal class GallerySourceTooLarge : IOException("The gallery source exceeds 25 MiB.")
 
 internal fun prepareCameraPhoto(source: File, destination: File) {
-    val bitmap = decodeAttachment(source, CAMERA_DIMENSION) ?: throw IOException("Invalid camera photo.")
+    preparePhoto(source, destination, flattenTransparency = false)
+}
+
+internal suspend fun prepareGalleryPhoto(source: GalleryImageSource, destination: File, cacheDir: File) {
+    val context = currentCoroutineContext()
+    runInterruptible(Dispatchers.IO) {
+        val copy = File.createTempFile("gallery-source-", ".tmp", cacheDir)
+        try {
+            val stream = source.openStream() ?: throw IOException("Could not open the gallery source.")
+            stream.use { input ->
+                copy.outputStream().use { output ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    var size = 0L
+                    while (true) {
+                        context.ensureActive()
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        size += read
+                        if (size > MAX_GALLERY_SOURCE_BYTES) throw GallerySourceTooLarge()
+                        output.write(buffer, 0, read)
+                    }
+                    if (size == 0L) throw InvalidAttachmentImage()
+                }
+            }
+            context.ensureActive()
+            preparePhoto(copy, destination, flattenTransparency = true)
+        } finally {
+            copy.delete()
+        }
+    }
+}
+
+private fun preparePhoto(source: File, destination: File, flattenTransparency: Boolean) {
+    val bitmap = decodeAttachment(source, PREPARED_DIMENSION) ?: throw InvalidAttachmentImage()
+    var prepared = bitmap
     try {
+        if (flattenTransparency && bitmap.hasAlpha()) {
+            prepared = Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888)
+            Canvas(prepared).apply {
+                drawColor(Color.WHITE)
+                drawBitmap(bitmap, 0f, 0f, null)
+            }
+        }
         destination.outputStream().use { output ->
-            if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 80, output)) {
-                throw IOException("Could not encode the camera photo.")
+            if (!prepared.compress(Bitmap.CompressFormat.JPEG, 80, output)) {
+                throw IOException("Could not encode the photo.")
             }
         }
         if (destination.length() !in 1..MAX_PHOTO_BYTES) throw IOException("Invalid prepared photo size.")
     } finally {
+        if (prepared !== bitmap) prepared.recycle()
         bitmap.recycle()
     }
 }

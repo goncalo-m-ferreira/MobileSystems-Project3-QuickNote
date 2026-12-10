@@ -32,9 +32,21 @@ The Add photo action remains visible at capacity. Its text and icon use the subd
 
 A successful metadata refresh clears obsolete limit errors when server capacity is available. The pending file and partial-save counts remain available. Uncertain uploads still require explicit reconciliation.
 
+## Gallery image preparation
+
+The editor ViewModel accepts a batch of `content://` URIs through an application `ContentResolver`. It opens each selected URI once per batch, using the first occurrence and reporting repeated entries separately. The picker launcher and its UI will be connected in the next task. Start the import while the URI grant is valid and pass the application resolver rather than retaining the Activity.
+
+The import copies at most **25 MiB per source** into a uniquely named private cache file. It counts bytes as it reads, independently of any provider-reported size, MIME type or filename. The shared camera and gallery preparer decodes sampled image data, applies EXIF orientation, preserves aspect ratio and encodes a JPEG at quality 80, up to 1,024 pixels on the longest side and **5 MiB for upload**. Transparent pixels are composited onto white for gallery imports. JPEG, PNG and WebP are supported. Other formats are accepted when Android's decoder can read them. HEIC support depends on the device decoder and source image. Animated images become a single still if the platform decoder supplies one. Animation, original metadata and original encoded bytes are not retained.
+
+The ViewModel processes one source at a time off the main thread as part of the existing editor operation. Save, capture and other editor mutations are blocked during the batch. A failed image leaves earlier imports in place and the next distinct image can still use any remaining capacity. Once capacity is reached, unopened distinct selections count as capacity skips. The result exposes import counts and failure reasons by one-based selection position. Source and prepared scratch files are deleted on completion, failure or cancellation. The final staged JPEG belongs to the editor session and no longer needs the URI grant.
+
+Observe `galleryImportResult` in the same lifecycle-aware collector as editor state when the picker is connected. Importing stages photos only. The existing Save note operation performs uploads. Rotation retains the ViewModel and an active import. Process death and cache eviction can still interrupt the session.
+
 ## Regression results
 
-The debug build passed. All 30 connected tests passed on the API 35 emulator using synthetic data and fake API responses. The JVM test task had no sources. The new tests cover disabled camera colours, synthetic portrait and landscape viewports with and without keyboard insets, text-only edits, and recovery from a stale attachment limit error. The viewport tests measure layout geometry. The checklist below covers the remaining hands-on checks.
+The gallery preparation debug build and all 35 connected tests passed on the API 35 emulator. Five new tests cover JPEG, PNG and WebP, white transparency compositing, EXIF orientation, a source larger than the upload limit, rejection above 25 MiB, mixed results, capacity, duplicates, cancellation and staging failure. The camera regression tests continue to pass.
+
+The preceding editor regression run passed all 30 connected tests on the API 35 emulator using synthetic data and fake API responses. The JVM test task had no sources. The new tests cover disabled camera colours, synthetic portrait and landscape viewports with and without keyboard insets, text-only edits, and recovery from a stale attachment limit error. The viewport tests measure layout geometry. The checklist below covers the remaining hands-on checks.
 
 ## Manual emulator checklist
 

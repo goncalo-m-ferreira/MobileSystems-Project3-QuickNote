@@ -1,5 +1,7 @@
 package pt.goncalomferreira.quicknote
 
+import android.content.ContentResolver
+import android.net.Uri
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,8 +18,15 @@ import okio.BufferedSink
 import pt.goncalomferreira.quicknote.attachments.AttachmentProblem
 import pt.goncalomferreira.quicknote.attachments.AttachmentProblemKind
 import pt.goncalomferreira.quicknote.attachments.AttachmentSyncResult
+import pt.goncalomferreira.quicknote.attachments.GalleryImageSource
+import pt.goncalomferreira.quicknote.attachments.GalleryImportFailure
+import pt.goncalomferreira.quicknote.attachments.GalleryImportFailureReason
+import pt.goncalomferreira.quicknote.attachments.GalleryImportResult
+import pt.goncalomferreira.quicknote.attachments.GallerySourceTooLarge
+import pt.goncalomferreira.quicknote.attachments.InvalidAttachmentImage
 import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
 import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
+import pt.goncalomferreira.quicknote.attachments.prepareGalleryPhoto
 import pt.goncalomferreira.quicknote.data.NoteDao
 import pt.goncalomferreira.quicknote.model.Note
 import pt.goncalomferreira.quicknote.network.ApiClient
@@ -27,6 +36,7 @@ import pt.goncalomferreira.quicknote.network.ApiService
 import pt.goncalomferreira.quicknote.network.NoteRequest
 import java.io.File
 import java.io.IOException
+import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal enum class EditorNotice {
@@ -45,7 +55,8 @@ internal data class NoteEditorState(
     val attachmentProblem: AttachmentProblem? = null,
     val syncResult: AttachmentSyncResult? = null,
     val creationUncertain: Boolean = false,
-    val exit: EditorExit? = null
+    val exit: EditorExit? = null,
+    val galleryImportResult: GalleryImportResult? = null
 ) {
     fun hasUnsavedText(title: String, content: String): Boolean =
         title.trim() != note?.title.orEmpty().trim() || content.trim() != note?.content.orEmpty().trim()
@@ -115,13 +126,86 @@ internal class NoteEditorViewModel(
         }
     }
 
-    fun canAddAttachment(): Boolean {
+    fun canAddAttachment(): Boolean = canStageAttachments() && attachments.state.value.effectiveCount < 10
+
+    private fun canStageAttachments(): Boolean {
         val current = state.value
         val photos = attachments.state.value
         return current.ready && !current.creationUncertain &&
             (current.note == null || current.note.remoteId != null) &&
-            (photos.remoteNoteId == null || (photos.metadataLoaded && photos.loadProblem == null)) &&
-            photos.effectiveCount < 10
+            (photos.remoteNoteId == null || (photos.metadataLoaded && photos.loadProblem == null))
+    }
+
+    /** Pass the application ContentResolver so the operation can outlive an Activity instance. */
+    fun importGalleryImages(resolver: ContentResolver, uris: List<Uri>) =
+        importGalleryImages(uris.map { uri ->
+            val contentUri = uri.normalizeScheme()
+            GalleryImageSource(contentUri) {
+                if (contentUri.scheme == ContentResolver.SCHEME_CONTENT) resolver.openInputStream(contentUri) else null
+            }
+        })
+
+    internal fun importGalleryImages(sources: List<GalleryImageSource>) = runOperation {
+        if (!canStageAttachments() || requireToken() == null ||
+            attachments.state.value.pendingUploads.any { it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD }
+        ) return@runOperation
+
+        mutableState.value = state.value.copy(galleryImportResult = null)
+        val seen = mutableSetOf<Uri>()
+        val failures = mutableListOf<GalleryImportFailure>()
+        var imported = 0
+        var skippedForCapacity = 0
+        var skippedDuplicates = 0
+        for ((index, source) in sources.withIndex()) {
+            when {
+                !seen.add(source.uri.normalizeScheme()) -> skippedDuplicates++
+                attachments.state.value.effectiveCount >= 10 -> skippedForCapacity++
+                else -> {
+                    val failure = importGalleryImage(source)
+                    if (failure == null) imported++
+                    else failures += GalleryImportFailure(index + 1, failure)
+                }
+            }
+        }
+        mutableState.value = state.value.copy(
+            galleryImportResult = GalleryImportResult(imported, failures.toList(), skippedForCapacity, skippedDuplicates)
+        )
+    }
+
+    private suspend fun importGalleryImage(source: GalleryImageSource): GalleryImportFailureReason? {
+        if (tokenForOwner() == null) return GalleryImportFailureReason.SESSION_UNAVAILABLE
+        val prepared = File(cacheDir, "gallery-prepared-${UUID.randomUUID()}.jpg")
+        try {
+            try {
+                prepareGalleryPhoto(source, prepared, cacheDir)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: GallerySourceTooLarge) {
+                return GalleryImportFailureReason.SOURCE_TOO_LARGE
+            } catch (_: InvalidAttachmentImage) {
+                return GalleryImportFailureReason.INVALID_IMAGE
+            } catch (_: IOException) {
+                return GalleryImportFailureReason.READ_OR_PREPARATION_FAILED
+            } catch (_: RuntimeException) {
+                return GalleryImportFailureReason.READ_OR_PREPARATION_FAILED
+            }
+
+            if (tokenForOwner() == null) return GalleryImportFailureReason.SESSION_UNAVAILABLE
+            return try {
+                attachments.addPendingAttachment(prepared, "image/jpeg")
+                null
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: IOException) {
+                GalleryImportFailureReason.STAGING_FAILED
+            } catch (_: IllegalArgumentException) {
+                GalleryImportFailureReason.STAGING_FAILED
+            } catch (_: IllegalStateException) {
+                GalleryImportFailureReason.STAGING_FAILED
+            }
+        } finally {
+            prepared.delete()
+        }
     }
 
     fun completeCapture(success: Boolean, launchFailed: Boolean = false) {
