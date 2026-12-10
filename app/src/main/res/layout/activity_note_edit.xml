@@ -86,86 +86,114 @@
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/textViewEditorTitulo" />
 
-    <!-- Content & Photo Container Card (Same Document Visual Unit) -->
-    <LinearLayout
+    <!-- Note content and attachments -->
+    <androidx.core.widget.NestedScrollView
         android:id="@+id/layoutConteudoContainer"
         android:layout_width="0dp"
         android:layout_height="0dp"
         android:layout_marginTop="12dp"
         android:layout_marginBottom="12dp"
         android:background="@drawable/bg_note_input"
-        android:orientation="vertical"
-        android:padding="12dp"
+        android:fillViewport="true"
         app:layout_constraintBottom_toTopOf="@id/layoutBottomBar"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toBottomOf="@id/editTextTitulo">
-
-        <!-- Content Input Field (Expansive Protagonist) -->
-        <EditText
-            android:id="@+id/editTextConteudo"
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="0dp"
-            android:layout_weight="1"
-            android:background="@null"
-            android:gravity="top|start"
-            android:hint="@string/note_content_hint"
-            android:importantForAutofill="no"
-            android:inputType="textCapSentences|textMultiLine"
-            android:padding="4dp"
-            android:textColor="@color/quicknote_text_primary"
-            android:textColorHint="@color/quicknote_text_secondary"
-            android:textSize="15sp" />
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:padding="12dp">
 
-        <!-- Photo Preview Container (Embedded inside the note content card) -->
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/cardPhotoPreview"
-            android:layout_width="match_parent"
-            android:layout_height="180dp"
-            android:layout_marginTop="8dp"
-            android:visibility="gone"
-            app:cardCornerRadius="12dp"
-            app:cardElevation="0dp"
-            app:strokeColor="@color/quicknote_border"
-            app:strokeWidth="1dp"
-            tools:visibility="visible">
 
-            <FrameLayout
+            <!-- Content Input Field (Expansive Protagonist) -->
+            <EditText
+                android:id="@+id/editTextConteudo"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent">
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:minHeight="88dp"
+                android:background="@null"
+                android:gravity="top|start"
+                android:hint="@string/note_content_hint"
+                android:importantForAutofill="no"
+                android:inputType="textCapSentences|textMultiLine"
+                android:padding="4dp"
+                android:textColor="@color/quicknote_text_primary"
+                android:textColorHint="@color/quicknote_text_secondary"
+                android:textSize="15sp" />
 
-                <ImageView
-                    android:id="@+id/imageViewPhotoPreview"
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <LinearLayout
                     android:layout_width="match_parent"
-                    android:layout_height="match_parent"
-                    android:contentDescription="@string/cd_photo_preview"
-                    android:scaleType="fitCenter" />
+                    android:layout_height="wrap_content"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="@string/attachments_heading"
+                        android:textColor="@color/quicknote_text_primary"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:id="@+id/attachmentCount"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:textColor="@color/quicknote_text_secondary" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/buttonCamera"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/attachment_add"
+                        android:textColor="@color/quicknote_green_action"
+                        app:icon="@drawable/ic_camera"
+                        app:iconSize="18dp"
+                        app:iconTint="@color/quicknote_green_action" />
+                </LinearLayout>
+
+                <HorizontalScrollView
+                    android:id="@+id/attachmentScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:scrollbars="none"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:id="@+id/attachmentStrip"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal" />
+                </HorizontalScrollView>
+
+                <TextView
+                    android:id="@+id/attachmentStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
+                    android:textColor="@color/quicknote_text_secondary" />
 
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/buttonRemovePhoto"
-                    style="@style/Widget.Material3.Button.TonalButton"
-                    android:layout_width="48dp"
-                    android:layout_height="48dp"
-                    android:layout_gravity="top|end"
-                    android:layout_margin="8dp"
-                    android:contentDescription="@string/action_remove_photo"
-                    android:minWidth="48dp"
+                    android:id="@+id/attachmentRefresh"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
                     android:minHeight="48dp"
-                    android:padding="0dp"
-                    app:backgroundTint="@color/quicknote_surface"
-                    app:cornerRadius="24dp"
-                    app:icon="@drawable/ic_delete"
-                    app:iconGravity="textStart"
-                    app:iconPadding="0dp"
-                    app:iconSize="20dp"
-                    app:iconTint="@color/quicknote_error" />
+                    android:visibility="gone" />
+            </LinearLayout>
+        </LinearLayout>
+    </androidx.core.widget.NestedScrollView>
 
-            </FrameLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-    </LinearLayout>
-
-    <!-- Bottom Action Bar: Dictate & Camera Buttons (Left) + Save Button (Right) -->
+    <!-- Dictation and save actions -->
     <androidx.constraintlayout.widget.ConstraintLayout
         android:id="@+id/layoutBottomBar"
         android:layout_width="0dp"
@@ -192,27 +220,6 @@
             app:iconTint="@color/quicknote_green_action"
             app:layout_constraintBottom_toBottomOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
-
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/buttonCamera"
-            style="@style/Widget.Material3.Button.TonalButton"
-            android:layout_width="48dp"
-            android:layout_height="48dp"
-            android:layout_marginStart="8dp"
-            android:contentDescription="@string/action_take_photo"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:padding="0dp"
-            app:backgroundTint="@color/quicknote_green_light"
-            app:cornerRadius="16dp"
-            app:icon="@drawable/ic_camera"
-            app:iconGravity="textStart"
-            app:iconPadding="0dp"
-            app:iconSize="22dp"
-            app:iconTint="@color/quicknote_green_action"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintStart_toEndOf="@id/buttonDitado"
             app:layout_constraintTop_toTopOf="parent" />
 
         <com.google.android.material.button.MaterialButton

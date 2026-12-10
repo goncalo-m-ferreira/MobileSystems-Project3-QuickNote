@@ -1,6 +1,7 @@
 package pt.goncalomferreira.quicknote.network
 
 import okhttp3.MultipartBody
+import okhttp3.RequestBody
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -47,6 +48,18 @@ interface ApiService {
     suspend fun getNotes(
         @Header("Authorization") token: String
     ): Response<NotesResponse>
+
+    @GET("notes/{id}")
+    suspend fun getNote(
+        @Header("Authorization") token: String,
+        @Path("id") id: Long
+    ): Response<NoteResponse>
+
+    @POST("notes")
+    suspend fun createNoteOnce(
+        @Header("Authorization") token: String,
+        @Body request: RequestBody
+    ): Response<NoteResponse>
 
     @POST("notes")
     suspend fun createNote(

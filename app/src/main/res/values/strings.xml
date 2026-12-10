@@ -90,6 +90,42 @@
     <string name="error_photo_delete">Could not remove the photo from the server.</string>
     <string name="error_photo_load">Could not load the photo.</string>
 
+    <string name="attachments_heading">Attachments</string>
+    <string name="attachment_add">Add photo</string>
+    <string name="attachment_count">%1$d/10</string>
+    <string name="attachment_count_unknown">Count unavailable</string>
+    <string name="attachment_count_uncertain">Up to %1$d/10</string>
+    <string name="attachment_empty">No attachments</string>
+    <string name="attachment_working">Working on your note…</string>
+    <string name="attachment_refresh">Refresh attachments</string>
+    <string name="attachment_loading_thumbnail">Loading…</string>
+    <string name="attachment_thumbnail_error">Preview unavailable</string>
+    <string name="attachment_remove">Remove</string>
+    <string name="attachment_undo">Undo</string>
+    <string name="attachment_retry">Retry upload</string>
+    <string name="attachment_photo_description">Attachment %1$d</string>
+    <string name="attachment_marked_description">Attachment %1$d, marked for removal</string>
+    <string name="attachment_pending_description">Attachment %1$d, pending upload</string>
+    <string name="attachment_remove_description">Remove attachment %1$d</string>
+    <string name="attachment_undo_description">Undo removal of attachment %1$d</string>
+    <string name="attachment_partial">Note text saved. Photos uploaded: %1$d. Removals completed: %2$d. Changes still pending: %3$d.</string>
+    <string name="attachment_uncertain">A photo may already be on the server. Review the attachment list before discarding or retrying the pending upload.</string>
+    <string name="attachment_retry_title">Retry this upload?</string>
+    <string name="attachment_retry_confirmation">The server may already have saved this photo. Retrying may create a duplicate. Confirm to allow another attempt when you next save the note.</string>
+    <string name="attachment_discard_title">Leave and discard pending changes?</string>
+    <string name="attachment_discard_confirmation">Pending attachment changes will be discarded. Changes already saved on the server will remain.</string>
+    <string name="attachment_discard">Discard and leave</string>
+    <string name="attachment_sign_in">Your session needs attention. Sign in again to continue.</string>
+    <string name="attachment_not_found">This attachment is unavailable. Refresh the attachments to check.</string>
+    <string name="attachment_note_unavailable">This note is missing or inaccessible. Its attachments could not be loaded.</string>
+    <string name="attachment_invalid">The server rejected the attachment. Remove it and take a new photo.</string>
+    <string name="attachment_limit">A note can have up to ten photos. Remove a photo or pending addition to make room.</string>
+    <string name="attachment_too_large">The photo is over 5 MiB. Remove it and take a new photo.</string>
+    <string name="attachment_file_missing">The staged photo is unavailable. Remove it and take a new photo.</string>
+    <string name="attachment_camera_error">Could not prepare the camera photo. Try taking it again.</string>
+    <string name="attachment_cache_refresh_error">Your changes reached the server, but the saved note could not be refreshed.</string>
+    <string name="note_create_uncertain">The note may already have been created. Go back and refresh your notes before creating it again.</string>
+
     <!-- Account / Profile -->
     <string name="account_title">Account</string>
     <string name="profile_section_title">Profile</string>
