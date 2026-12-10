@@ -98,6 +98,7 @@
                 android:background="@drawable/bg_note_input"
                 android:hint="@string/note_title_hint"
                 android:importantForAutofill="no"
+                android:imeOptions="flagNoFullscreen"
                 android:inputType="textCapSentences"
                 android:maxLines="1"
                 android:paddingHorizontal="16dp"
@@ -118,6 +119,7 @@
                 android:gravity="top|start"
                 android:hint="@string/note_content_hint"
                 android:importantForAutofill="no"
+                android:imeOptions="flagNoFullscreen"
                 android:inputType="textCapSentences|textMultiLine"
                 android:padding="4dp"
                 android:textColor="@color/quicknote_text_primary"
@@ -149,15 +151,36 @@
                         android:layout_height="wrap_content"
                         android:textColor="@color/quicknote_text_secondary" />
 
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
                     <com.google.android.material.button.MaterialButton
                         android:id="@+id/buttonCamera"
                         style="@style/Widget.Material3.Button.TextButton"
-                        android:layout_width="wrap_content"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
                         android:layout_height="wrap_content"
                         android:minHeight="48dp"
-                        android:text="@string/attachment_add"
+                        android:text="@string/attachment_camera"
                         android:textColor="@color/quicknote_attachment_action"
                         app:icon="@drawable/ic_camera"
+                        app:iconSize="18dp"
+                        app:iconTint="@color/quicknote_attachment_action" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/buttonGallery"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="0dp"
+                        android:layout_weight="1"
+                        android:layout_height="wrap_content"
+                        android:minHeight="48dp"
+                        android:text="@string/attachment_gallery"
+                        android:textColor="@color/quicknote_attachment_action"
+                        app:icon="@drawable/ic_gallery"
                         app:iconSize="18dp"
                         app:iconTint="@color/quicknote_attachment_action" />
                 </LinearLayout>

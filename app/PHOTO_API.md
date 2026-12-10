@@ -28,22 +28,55 @@ After a confirmed note creation, save the Room mapping before sending attachment
 
 An uncertain upload remains pending while the remote list is refreshed. Counts are conservative until the pending entry is resolved. If the photo is already present, remove its pending entry. The retry dialog explains the duplicate risk and explicit approval refreshes metadata before clearing the replay block. A separate Save sends the file. Both Back controls check for unsaved text as well as pending attachment changes. Discarding closes the editor and clears local staging. Confirmed server mutations remain in effect.
 
-The Add photo action remains visible at capacity. Its text and icon use the subdued theme colour while disabled, and the editor shows the ten-photo limit. The editor uses a single vertical scroll area for the header, text and attachments, with the thumbnail strip scrolling horizontally. The Save bar stays above the keyboard and system insets. Confirmation actions use the QuickNote green colour locally.
+The Camera and Gallery actions remain visible at capacity. Their text and icons use the subdued theme colour while disabled, and the editor shows the ten-photo limit. The editor uses a single vertical scroll area for the header, text and attachments, with the thumbnail strip scrolling horizontally. The Save bar stays above the keyboard and system insets. Confirmation actions use the QuickNote green colour locally.
 
 A successful metadata refresh clears obsolete limit errors when server capacity is available. The pending file and partial-save counts remain available. Uncertain uploads still require explicit reconciliation.
 
+## Gallery image preparation
+
+The editor ViewModel accepts a batch of `content://` URIs through an application `ContentResolver`. It opens each selected URI once per batch, using the first occurrence and reporting repeated entries separately. The editor offers separate Camera and Gallery actions. Gallery uses the image-only AndroidX Photo Picker contracts available in Activity KTX 1.8.0. It launches the single picker for one remaining slot or the multiple picker with a requested maximum of ten selections for two or more slots. AndroidX can fall back to `ACTION_OPEN_DOCUMENT`, where the system may ignore the selection maximum. The ViewModel always applies the actual remaining capacity. Imports start while the URI grants are valid, through the application resolver.
+
+The import copies at most **25 MiB per source** into a uniquely named private cache file. It counts bytes as it reads, independently of any provider-reported size, MIME type or filename. The shared camera and gallery preparer decodes sampled image data, applies EXIF orientation, preserves aspect ratio and encodes a JPEG at quality 80, up to 1,024 pixels on the longest side and **5 MiB for upload**. Transparent pixels are composited onto white for gallery imports. JPEG, PNG and WebP are supported. Other formats are accepted when Android's decoder can read them. HEIC support depends on the device decoder and source image. Animated images become a single still if the platform decoder supplies one. Animation, original metadata and original encoded bytes are not retained.
+
+The ViewModel processes one source at a time off the main thread as part of the existing editor operation. Save, capture and other editor mutations are blocked during the batch. A failed image leaves earlier imports in place and the next distinct image can still use any remaining capacity. Once capacity is reached, unopened distinct selections count as capacity skips. The result exposes import counts and failure reasons by one-based selection position. Source and prepared scratch files are deleted on completion, failure or cancellation. The final staged JPEG belongs to the editor session and no longer needs the URI grant.
+
+The ViewModel retains the pending picker mode and blocks capture, save and attachment edits while waiting. Cancellation clears that gate without a message. The Activity consumes each import summary once through its lifecycle-aware state collector. It shows a brief message for success and a dismissible summary with reasons and counts if selections failed or were skipped. Imported photos share the same thumbnail strip as camera photos and are uploaded only by Save note. Rotation retains the ViewModel and active import. Process death or cache eviction can interrupt unsaved imports. No persistent URI grants or broad media permissions are requested.
+
 ## Regression results
 
-The debug build passed. All 30 connected tests passed on the API 35 emulator using synthetic data and fake API responses. The JVM test task had no sources. The new tests cover disabled camera colours, synthetic portrait and landscape viewports with and without keyboard insets, text-only edits, and recovery from a stale attachment limit error. The viewport tests measure layout geometry. The checklist below covers the remaining hands-on checks.
+The Photo Picker integration debug build succeeded and all 39 connected tests passed on the API 35 emulator. The four new tests exercise fake single and multiple picker results, cancellation and launch failure, camera and gallery coexistence, partial feedback, replay prevention, recreation and account changes during import. The existing layout tests now check both disabled colours and reduced-height viewports. The JVM test task had no sources. The system picker UI and end-to-end gallery saving remain manual checks.
+
+The gallery preparation debug build and all 35 connected tests passed on the API 35 emulator. Five new tests cover JPEG, PNG and WebP, white transparency compositing, EXIF orientation, a source larger than the upload limit, rejection above 25 MiB, mixed results, capacity, duplicates, cancellation and staging failure. The camera regression tests continue to pass.
+
+The preceding editor regression run passed all 30 connected tests on the API 35 emulator using synthetic data and fake API responses. The JVM test task had no sources. The new tests cover disabled camera colours, synthetic portrait and landscape viewports with and without keyboard insets, text-only edits, and recovery from a stale attachment limit error. The viewport tests measure layout geometry. The checklist below covers the remaining hands-on checks.
+
+The landscape IME change passed the debug build and all 40 connected tests on the API 35 emulator only. The new test checks the `EditorInfo` sent by both fields, the default IME action mask and the single-line and multiline input modes. Existing viewport tests still cover Save and attachment controls under reduced height. The JVM test task had no sources.
+
+## Physical device regression
+
+The reported physical-phone run passed 30 of 32 manual checks. It confirmed the native Photo Picker, single and multiple selection, camera and gallery coexistence, cancellation, individual removal, saving and reopening, and access to migrated photos. Rotation preserved selection and preparation without replaying feedback. Both actions were disabled at capacity. Selecting nine images with seven slots free imported seven and reported two skips. The discard prompt worked for unsaved changes.
+
+The phone keyboard entered fullscreen extract mode in landscape. The title and multiline content fields now request `IME_FLAG_NO_FULLSCREEN` through `android:imeOptions="flagNoFullscreen"`. Existing input types, IME action defaults, `adjustResize`, edge-to-edge insets and editor scrolling are preserved. Some keyboards may ignore this preference. See the [Android EditorInfo reference](https://developer.android.com/reference/android/view/inputmethod/EditorInfo#IME_FLAG_NO_FULLSCREEN).
+
+Physical verification of this correction remains pending. With the phone's current keyboard settings, rotate to landscape and focus each field. Confirm that the editor remains visible, the title stays single-line, and the body accepts a newline. Check that Save is reachable when space permits, scroll vertically to the attachment controls, and swipe horizontally to a later thumbnail. Rotate back with unsaved edits and check that the text and attachments remain. The physical run had two outstanding checks, and the report identified only the landscape keyboard check.
+
+Camera captures remain app-private, so an empty emulator Photo Picker is expected unless synthetic media has been added to the emulator's shared library.
 
 ## Manual emulator checklist
+
+Use synthetic device photos and a fake or isolated API.
+
+- Open Gallery with two or more free slots. Check that the system picker shows images, select several, and confirm the count and thumbnails change before Save. Repeat with one free slot and verify single selection. Try more images than the remaining capacity and verify the skip count.
+- Cancel with Back and confirm the original thumbnails remain and both actions are available. Rotate while the picker is open and again during preparation. Check that each selection imports once and that dismissed feedback stays dismissed.
+- Combine a gallery import with a camera capture. Remove a pending image, save, reopen the note, and verify that the expected attachments persisted. Check Camera and Gallery colours and layout at capacity, on a narrow portrait screen, and in landscape with the keyboard open.
+- Where available, repeat through the system document-picker fallback and try an inaccessible, invalid or oversized image alongside a valid photo. Confirm the valid image remains staged and the summary explains failures.
 
 Use synthetic accounts and a fake or isolated backend. The checked-in production URL is unchanged.
 
 - Open a new note. Check the empty attachment row and `0/10`. Take two photos, cancel a third capture, and verify that the two thumbnails and count remain correct.
 - Rotate with the camera open, after returning, and while saving. Verify the capture appears once, text stays in place, and the same save completes.
 - Open a note with migrated photos. Verify ordered previews, remove one, undo it, then save an individual removal. Open with a different account and verify inaccessible content is hidden.
-- Reach `10/10`. Verify Add photo and its icon are subdued and the limit message appears. Mark one remote attachment for deletion and verify the green enabled state returns. Add a replacement and confirm Undo cannot exceed ten.
+- Reach `10/10`. Verify both action labels and icons are subdued and the limit message appears. Mark one remote attachment for deletion and verify the green enabled state returns. Add a replacement and confirm Undo cannot exceed ten.
 - Simulate a partial save and a lost upload response. Check that the editor stays open, shows what completed, and offers remove or confirmed retry for the uncertain upload. Simulate a lost note creation response and confirm that the editor blocks a second creation attempt.
 - Use both Back controls with text-only changes and with pending photos. Check that the discard prompt uses green actions and confirmed server changes remain. Verify Remove, Undo, Retry and Save are reachable in portrait and landscape with the keyboard open. Check dictation on a physical device.
 

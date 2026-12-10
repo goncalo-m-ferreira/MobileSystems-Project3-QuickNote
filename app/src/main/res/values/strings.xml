@@ -91,7 +91,34 @@
     <string name="error_photo_load">Could not load the photo.</string>
 
     <string name="attachments_heading">Attachments</string>
-    <string name="attachment_add">Add photo</string>
+    <string name="attachment_camera">Camera</string>
+    <string name="attachment_gallery">Gallery</string>
+    <string name="gallery_waiting">Waiting for photo selection…</string>
+    <string name="gallery_preparing">Preparing selected photos…</string>
+    <string name="gallery_launch_error">Could not open the photo picker. Try again.</string>
+    <string name="gallery_import_summary">Gallery import</string>
+    <string name="gallery_keep_imported">Imported photos are ready to save.</string>
+    <string name="gallery_invalid_image">Some selections could not be decoded as images.</string>
+    <string name="gallery_source_too_large">Some source images exceed 25 MiB.</string>
+    <string name="gallery_read_failed">Some images could not be accessed or prepared.</string>
+    <string name="gallery_staging_failed">Some images could not be kept in the editor.</string>
+    <string name="gallery_session_unavailable">The editing session is no longer available.</string>
+    <plurals name="gallery_imported">
+        <item quantity="one">%d photo imported.</item>
+        <item quantity="other">%d photos imported.</item>
+    </plurals>
+    <plurals name="gallery_failed">
+        <item quantity="one">%d import failed.</item>
+        <item quantity="other">%d imports failed.</item>
+    </plurals>
+    <plurals name="gallery_skipped_capacity">
+        <item quantity="one">%d skipped at the photo limit.</item>
+        <item quantity="other">%d skipped at the photo limit.</item>
+    </plurals>
+    <plurals name="gallery_skipped_duplicates">
+        <item quantity="one">%d repeated selection skipped.</item>
+        <item quantity="other">%d repeated selections skipped.</item>
+    </plurals>
     <string name="attachment_count">%1$d/10</string>
     <string name="attachment_count_unknown">Count unavailable</string>
     <string name="attachment_count_uncertain">Up to %1$d/10</string>
