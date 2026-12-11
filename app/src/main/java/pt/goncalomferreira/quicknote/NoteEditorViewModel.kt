@@ -33,6 +33,7 @@ import pt.goncalomferreira.quicknote.attachments.prepareGalleryPhoto
 import pt.goncalomferreira.quicknote.attachments.viewerSources
 import pt.goncalomferreira.quicknote.data.NoteDao
 import pt.goncalomferreira.quicknote.model.Note
+import pt.goncalomferreira.quicknote.model.NoteLocationChange
 import pt.goncalomferreira.quicknote.network.ApiClient
 import pt.goncalomferreira.quicknote.network.ApiNote
 import pt.goncalomferreira.quicknote.network.ApiNoteMapper
@@ -365,7 +366,11 @@ internal class NoteEditorViewModel(
         mutableState.value = state.value.copy(attachmentProblem = problem, syncResult = null)
     }
 
-    fun save(title: String, content: String) = runOperation {
+    fun save(
+        title: String,
+        content: String,
+        location: NoteLocationChange = NoteLocationChange.Unchanged
+    ) = runOperation {
         if (!state.value.ready) return@runOperation
         val token = requireToken() ?: return@runOperation
         if (state.value.creationUncertain) {
@@ -380,7 +385,7 @@ internal class NoteEditorViewModel(
         }
 
         mutableState.value = state.value.copy(attachmentProblem = null, syncResult = null)
-        val request = NoteRequest(title, content)
+        val request = NoteRequest(title, content, location)
         val apiNote = if (existingId == null) {
             createNote(token, request) ?: return@runOperation
         } else {
@@ -441,10 +446,10 @@ internal class NoteEditorViewModel(
     }
 
     private suspend fun persistNote(apiNote: ApiNote) {
-        val remoteId = checkNotNull(apiNote.id)
-        val local = state.value.note ?: dao.getByRemoteId(ownerEmail, remoteId)
-        val record = checkNotNull(ApiNoteMapper.toEntity(apiNote, ownerEmail, local?.id ?: 0))
-        val stored = if (local == null) record.copy(id = dao.insert(record)) else record.also { dao.update(it) }
+        val record = checkNotNull(ApiNoteMapper.toEntity(apiNote, ownerEmail))
+        val stored = dao.storeRemoteNote(
+            record, preserveLocation = ApiNoteMapper.locationChange(apiNote) == NoteLocationChange.Unchanged
+        )
         saved["localId"] = stored.id
         mutableState.value = state.value.copy(note = stored)
     }

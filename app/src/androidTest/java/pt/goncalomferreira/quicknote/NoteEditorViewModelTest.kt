@@ -15,6 +15,11 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.gson.Gson
+import com.google.gson.JsonElement
+import com.google.gson.JsonNull
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelAndJoin
@@ -46,6 +51,10 @@ import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
 import pt.goncalomferreira.quicknote.data.NoteDao
 import pt.goncalomferreira.quicknote.model.Note
+import pt.goncalomferreira.quicknote.model.NoteLocation
+import pt.goncalomferreira.quicknote.model.NoteLocationChange
+import pt.goncalomferreira.quicknote.model.cachedLocation
+import pt.goncalomferreira.quicknote.model.withLocation
 import pt.goncalomferreira.quicknote.network.ApiNote
 import pt.goncalomferreira.quicknote.network.ApiPhoto
 import pt.goncalomferreira.quicknote.network.ApiService
@@ -67,6 +76,7 @@ import java.util.concurrent.TimeUnit
 private const val OWNER = "editor-test@example.invalid"
 private const val REMOTE_ID = 42L
 private const val LOCAL_ID = 13L
+private val WARSAW = NoteLocation(52.2297, 21.0122, "Warsaw, Poland")
 
 @RunWith(AndroidJUnit4::class)
 class NoteEditorViewModelTest {
@@ -110,8 +120,12 @@ class NoteEditorViewModelTest {
             }
             if (number == 2) 413 else null
         }
-        val save = withContext(Dispatchers.Main) { checkNotNull(editor.save("Title", "Content")) }
+        val save = withContext(Dispatchers.Main) {
+            checkNotNull(editor.save("Title", "Content", NoteLocationChange.Replaced(WARSAW)))
+        }
         withTimeout(5_000) { reachedUpload.await() }
+        assertEquals(Gson().toJsonTree(WARSAW), api.creationJson?.get("location"))
+        assertEquals(WARSAW, dao.note?.cachedLocation())
         assertEquals(REMOTE_ID, dao.note?.remoteId)
         assertEquals(REMOTE_ID, saved.get<Long>("remoteId"))
         assertEquals(LOCAL_ID, saved.get<Long>("localId"))
@@ -132,6 +146,7 @@ class NoteEditorViewModelTest {
         assertEquals(second.localId, recreated.attachments.state.value.pendingUploads.single().localId)
         assertTrue(second.file.exists())
         assertEquals(api.refreshedAt, dao.note?.updatedAt)
+        assertEquals(WARSAW, dao.note?.cachedLocation())
         assertTrue("get-note" in events)
 
         api.uploadFailure = null
@@ -140,6 +155,8 @@ class NoteEditorViewModelTest {
         assertEquals(1, events.count { it == "create" })
         assertEquals(1, events.count { it == "update" })
         assertEquals(3, events.count { it == "upload" })
+        assertEquals(NoteLocationChange.Unchanged, api.lastUpdate?.location)
+        assertEquals(WARSAW, dao.note?.cachedLocation())
         assertFalse(second.file.exists())
     }
 
@@ -150,6 +167,7 @@ class NoteEditorViewModelTest {
         val initial = editor(saved)
         withContext(Dispatchers.Main) { checkNotNull(initial.save("Title", "Content")) }.join()
         assertTrue(initial.state.value.creationUncertain)
+        assertFalse(checkNotNull(api.creationJson).has("location"))
         assertNull(dao.note)
         assertEquals(listOf("create"), events)
 
@@ -158,6 +176,61 @@ class NoteEditorViewModelTest {
         withContext(Dispatchers.Main) { checkNotNull(restored.save("Title", "Content")) }.join()
         assertEquals(EditorNotice.CREATE_UNCERTAIN, restored.state.value.notice)
         assertEquals(listOf("create"), events)
+    }
+
+    @Test
+    fun oneShotCreationWritesExplicitNullWhenRequested() = runBlocking {
+        val editor = editor()
+        withContext(Dispatchers.Main) {
+            checkNotNull(editor.save("Title", "Content", NoteLocationChange.Removed))
+        }.join()
+        assertEquals(JsonNull.INSTANCE, api.creationJson?.get("location"))
+        assertEquals(EditorExit.SAVED, editor.state.value.exit)
+        assertNull(dao.note?.cachedLocation())
+    }
+
+    @Test
+    fun editorReplacesRemovesAndPreservesLocationAcrossSaves() = runBlocking {
+        dao.note = Note(LOCAL_ID, "Title", "Content", remoteId = REMOTE_ID, ownerEmail = OWNER)
+            .withLocation(WARSAW)
+        api.serverLocation = Gson().toJsonTree(WARSAW)
+        val newLocation = NoteLocation(0.0, -180.0)
+        val firstEditor = editor(initialLocalId = LOCAL_ID)
+        withContext(Dispatchers.Main) {
+            checkNotNull(firstEditor.save("Title", "Content", NoteLocationChange.Replaced(newLocation)))
+        }.join()
+        assertEquals(newLocation, dao.note?.cachedLocation())
+
+        val secondEditor = editor(initialLocalId = LOCAL_ID)
+        withContext(Dispatchers.Main) { checkNotNull(secondEditor.save("Title", "Content")) }.join()
+        assertEquals(NoteLocationChange.Unchanged, api.lastUpdate?.location)
+        assertEquals(newLocation, dao.note?.cachedLocation())
+
+        val thirdEditor = editor(initialLocalId = LOCAL_ID)
+        withContext(Dispatchers.Main) {
+            checkNotNull(thirdEditor.save("Title", "Content", NoteLocationChange.Removed))
+        }.join()
+        assertEquals(NoteLocationChange.Removed, api.lastUpdate?.location)
+        assertNull(dao.note?.cachedLocation())
+    }
+
+    @Test
+    fun rejectedSaveAndMalformedResponsePreserveTheCachedLocation() = runBlocking {
+        val existing = Note(LOCAL_ID, "Title", "Content", remoteId = REMOTE_ID, ownerEmail = OWNER)
+            .withLocation(WARSAW)
+        dao.note = existing
+        api.updateStatus = 400
+        val editor = editor(initialLocalId = LOCAL_ID)
+        withContext(Dispatchers.Main) {
+            checkNotNull(editor.save("Title", "Content", NoteLocationChange.Removed))
+        }.join()
+        assertEquals(existing, dao.note)
+        assertEquals(EditorNotice.INVALID_NOTE, editor.state.value.notice)
+
+        api.updateStatus = null
+        api.serverLocation = JsonParser.parseString("""{"latitude":0}""")
+        withContext(Dispatchers.Main) { checkNotNull(editor.save("Title", "Content")) }.join()
+        assertEquals(WARSAW, dao.note?.cachedLocation())
     }
 
     @Test
@@ -687,6 +760,9 @@ private class EditorDao(private val events: MutableList<String>) : NoteDao by un
     override suspend fun getByRemoteId(ownerEmail: String, remoteId: Long): Note? =
         note?.takeIf { it.ownerEmail == ownerEmail && it.remoteId == remoteId }
 
+    override suspend fun storeRemoteNote(note: Note, preserveLocation: Boolean): Note =
+        super<NoteDao>.storeRemoteNote(note, preserveLocation)
+
     override suspend fun insert(note: Note): Long {
         events += "insert"
         if (failInsert) throw IOException("Synthetic Room insert failure")
@@ -702,6 +778,10 @@ private class EditorDao(private val events: MutableList<String>) : NoteDao by un
 
 private class EditorApi(private val events: MutableList<String>) : ApiService by unexpectedCalls<ApiService>() {
     var loseCreateResponse = false
+    var updateStatus: Int? = null
+    var serverLocation: JsonElement? = null
+    var creationJson: JsonObject? = null
+    var lastUpdate: NoteRequest? = null
     var uploadFailure: (suspend (Int) -> Int?)? = null
     var listStatus: Int? = null
     var photos: List<ApiPhoto> = emptyList()
@@ -714,7 +794,10 @@ private class EditorApi(private val events: MutableList<String>) : ApiService by
         assertTrue(request.isOneShot())
         val sent = Buffer()
         request.writeTo(sent)
-        assertTrue(sent.readUtf8().contains("Title"))
+        val json = JsonParser.parseString(sent.readUtf8()).asJsonObject
+        creationJson = json
+        assertEquals("Title", json["title"].asString)
+        serverLocation = json["location"]
         assertTrue(runCatching { request.writeTo(Buffer()) }.exceptionOrNull() is IOException)
         if (loseCreateResponse) throw SocketTimeoutException("Synthetic lost create response")
         return Response.success(201, note())
@@ -723,6 +806,13 @@ private class EditorApi(private val events: MutableList<String>) : ApiService by
     override suspend fun updateNote(token: String, id: Long, request: NoteRequest): Response<NoteResponse> {
         assertEquals(REMOTE_ID, id)
         events += "update"
+        lastUpdate = request
+        updateStatus?.let { return errorResponse(it) }
+        when (val change = request.location) {
+            NoteLocationChange.Unchanged -> Unit
+            NoteLocationChange.Removed -> serverLocation = JsonNull.INSTANCE
+            is NoteLocationChange.Replaced -> serverLocation = Gson().toJsonTree(change.location)
+        }
         return Response.success(note())
     }
 
@@ -759,7 +849,8 @@ private class EditorApi(private val events: MutableList<String>) : ApiService by
     }
 
     private fun note() = NoteResponse(note = ApiNote(
-        id = REMOTE_ID, title = "Title", content = "Content", createdAt = "2026-12-10T00:00:00.000Z", updatedAt = updatedAt
+        id = REMOTE_ID, title = "Title", content = "Content", createdAt = "2026-12-10T00:00:00.000Z",
+        updatedAt = updatedAt, location = serverLocation
     ))
 
     private fun <T> errorResponse(status: Int): Response<T> =

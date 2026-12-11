@@ -23,6 +23,7 @@ import pt.goncalomferreira.quicknote.auth.SessionManager
 import pt.goncalomferreira.quicknote.data.AppDatabase
 import pt.goncalomferreira.quicknote.data.NoteDao
 import pt.goncalomferreira.quicknote.model.Note
+import pt.goncalomferreira.quicknote.model.NoteLocationChange
 import pt.goncalomferreira.quicknote.network.ApiClient
 import pt.goncalomferreira.quicknote.network.ApiNoteMapper
 import java.io.IOException
@@ -297,15 +298,21 @@ class MainActivity : AppCompatActivity() {
         try {
             val response = ApiClient.apiService.getNotes(authHeader)
 
+            if (sessionManager.getUserEmail() != ownerEmail ||
+                sessionManager.getAuthorizationHeader() != authHeader
+            ) return
+
             if (response.isSuccessful) {
-                val apiNotes = response.body()?.notes ?: emptyList()
+                val apiNotes = checkNotNull(response.body()?.notes)
+                val preserveLocationFor = apiNotes.mapNotNull { note ->
+                    note.id.takeIf { ApiNoteMapper.locationChange(note) == NoteLocationChange.Unchanged }
+                }.toSet()
+                val convertedNotes = apiNotes.mapNotNull { ApiNoteMapper.toEntity(it, ownerEmail) }
 
-                val convertedNotes = apiNotes.mapNotNull { apiNote ->
-                    ApiNoteMapper.toEntity(apiNote, ownerEmail)
-                }
-
-                noteDao.replaceCacheForOwner(ownerEmail, convertedNotes)
-                updateUIWithLocalCache(ownerEmail)
+                noteDao.replaceCacheForOwner(ownerEmail, convertedNotes, preserveLocationFor)
+                if (sessionManager.getUserEmail() == ownerEmail &&
+                    sessionManager.getAuthorizationHeader() == authHeader
+                ) updateUIWithLocalCache(ownerEmail)
             } else {
                 when (response.code()) {
                     401, 403 -> redirectToLogin()

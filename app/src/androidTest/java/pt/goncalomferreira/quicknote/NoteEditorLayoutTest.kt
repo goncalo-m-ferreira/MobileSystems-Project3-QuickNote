@@ -3,6 +3,7 @@ package pt.goncalomferreira.quicknote
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.os.SystemClock
 import android.text.InputType
 import android.view.ContextThemeWrapper
 import android.view.LayoutInflater
@@ -95,7 +96,16 @@ class NoteEditorLayoutTest {
                     attachments.addPendingAttachment(image, "image/png")
                 }
                 val snapshot = attachments.state.value
-                instrumentation.waitForIdleSync()
+                // StateFlow renders the attachment rows when the editor collector is active.
+                val deadline = SystemClock.uptimeMillis() + 10_000
+                var thumbnailCount = 0
+                while (thumbnailCount < 2 && SystemClock.uptimeMillis() < deadline) {
+                    scenario.onActivity { activity ->
+                        thumbnailCount = activity.findViewById<LinearLayout>(R.id.attachmentStrip).childCount
+                    }
+                    if (thumbnailCount < 2) SystemClock.sleep(50)
+                }
+                assertEquals("Staged thumbnails in editor state ${scenario.state}", 2, thumbnailCount)
                 scenario.onActivity { activity ->
                     val manager = activity.supportFragmentManager
                     val strip = activity.findViewById<LinearLayout>(R.id.attachmentStrip)

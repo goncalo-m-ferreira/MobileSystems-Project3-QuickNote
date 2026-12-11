@@ -12,7 +12,7 @@ import pt.goncalomferreira.quicknote.model.Note
 // Base de dados Room da aplicacao.
 @Database(
     entities = [Note::class],
-    version = 2,
+    version = 3,
     exportSchema = false,
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -29,6 +29,14 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override suspend fun migrate(connection: SQLiteConnection) {
+                connection.execSQL("ALTER TABLE `notes` ADD COLUMN `latitude` REAL")
+                connection.execSQL("ALTER TABLE `notes` ADD COLUMN `longitude` REAL")
+                connection.execSQL("ALTER TABLE `notes` ADD COLUMN `locationAddress` TEXT")
+            }
+        }
+
         // Mantem uma unica instancia da base de dados durante a execucao da aplicacao.
         @Volatile
         private var INSTANCE: AppDatabase? = null
@@ -41,7 +49,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "quicknote_database"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
 
                 INSTANCE = instance
