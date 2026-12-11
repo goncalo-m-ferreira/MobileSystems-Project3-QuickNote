@@ -129,9 +129,120 @@ A missing JWT returns `401`. An invalid or expired JWT returns `403`. An existin
 
 The controller passes the supplied location directly to the model and maps only `NoteLocationValidationError` to HTTP 400. Additional properties inside a location object are ignored. The model persists and returns only `latitude`, `longitude` and `address` from that object. Older clients can keep sending text-only requests, and their updates preserve any saved location.
 
-### Production prerequisites
+### Startup, privacy and Android compatibility
 
-Confirm a current restorable database backup, the 001 migration record, the attachment table and a role authorised to alter `notes` and write the tracking record. Schedule the manual run for a low-traffic window because the table alteration and constraint validation can briefly block note traffic. Run the migration using `psql -X -v ON_ERROR_STOP=1`, then verify both migration records and the new schema, compare existing user, note and photo data, and smoke-test the current API. The API startup check still requires only migration 001, although the note model needs migration 002. Apply and verify 002 before using the location endpoints locally. Production rollout remains pending the Task 4 startup guard and final backend review. An API rollback can leave the additive columns in place to preserve any saved locations.
+The API verifies migrations 001 and 002 before running database initialisation or opening the HTTP listener. The photo guard checks the migration record, the attachment table and read access to its columns. The location guard checks both migration records, the notes table, all three column types, nullability and absence of defaults, an enforced and validated check on the correct table, and read access to the three location columns. A failed guard exits with status 1 and identifies the migration to apply manually or investigate. Startup performs read-only checks and leaves migration and repair to the operator.
+
+The check fingerprint is the SHA-256 of PostgreSQL 18.7's non-pretty `pg_get_constraintdef(oid, false)` output after applying migration 002. It preserves literal whitespace in the definition and rejects a permissive `CHECK (true)`. The guard is intentionally strict. Rehearse on the target PostgreSQL version before upgrading it or changing the constraint, because an equivalent expression with a different canonical form may require a reviewed fingerprint update. See the [PostgreSQL catalogue and deparser reference](https://www.postgresql.org/docs/18/functions-info.html).
+
+Note and photo errors log the failed operation without exception objects or request data. The error handler returns fixed messages for malformed JSON or URL parameters, oversized requests and unexpected failures. The photo upload limit, authentication and ownership rules all still apply.
+
+The current Android app deserialises notes into `ApiNote`, which has no location field. The default Gson converter skips the extra response field, and `NoteRequest` sends title and content only, so existing edits preserve saved locations. The editor uses default `Gson()` to encode its one-shot creation body as well. The current Room `Note` entity and mapper store no location fields. Persisting locations locally will require an additive Room migration from version 2 and a mapper update. For location writes, use explicit request states for unchanged, removed and replaced. A nullable Kotlin property alone is insufficient because default Gson omits null fields. Use a request-scoped serializer or explicit JSON that can emit null for removal and omit the field for preservation. See the [Gson user guide](https://google.github.io/gson/UserGuide.html#null-object-support).
+
+## Manual migration 002 deployment
+
+Use this procedure for an existing deployment already using migration 001 and `note_photos`. Apply only migration 002. The migration 001 backfill stays untouched.
+
+### Pre-deployment
+
+1. Confirm automatic backend deployment is disabled. Record the current production release and confirm the intended PostgreSQL 18 target and API role using the approved connection profiles.
+2. Verify migration 001 and the currently deployed `users`, `notes` and `note_photos` schema. Confirm the migration role can read `schema_migrations`, record a version and alter `notes` as its owner or through the owning role. Confirm the API role has its existing read and write permissions.
+3. Schedule a maintenance window, pause writes and drain outstanding requests before taking the backup and baseline. Keep writes paused when comparing checksums. Adding and validating the constraint takes a table lock.
+4. Take a fresh logical backup and verify a local restore to an isolated, empty PostgreSQL 18 instance. Keep the backup and fingerprints in approved private storage. Use connection profiles so credentials remain outside command arguments and logs.
+
+```powershell
+pg_dump --dbname=service=quicknote_production --format=custom --file=quicknote-before-002.dump
+pg_restore --dbname=service=quicknote_rehearsal --no-owner --no-acl --exit-on-error quicknote-before-002.dump
+```
+
+Confirm the 001 record and probe the existing table shapes before applying 002.
+
+```sql
+SELECT version FROM schema_migrations WHERE version = '001_note_photos';
+SELECT id, user_id, title, content, photo, photo_mime_type, created_at, updated_at FROM notes LIMIT 0;
+SELECT id, note_id, photo, mime_type, sort_order, created_at FROM note_photos LIMIT 0;
+```
+
+Record counts and fingerprints before migration on the stable snapshot, then repeat against the same database after migration with writes still paused. The query hashes user rows, note rows and attachment rows, including photo bytes, without printing private values. It excludes only the three new note columns so the pre-migration and post-migration results are comparable.
+
+```sql
+BEGIN READ ONLY;
+SET LOCAL TIME ZONE 'UTC';
+SET LOCAL DateStyle TO 'ISO, YMD';
+SET LOCAL bytea_output = 'hex';
+
+WITH row_fingerprints AS (
+  SELECT 'users' AS relation, id::bigint AS row_id,
+         sha256(convert_to(to_jsonb(u)::text, 'UTF8')) AS fingerprint
+  FROM users u
+  UNION ALL
+  SELECT 'notes', id::bigint,
+         sha256(convert_to((to_jsonb(n) - ARRAY['latitude', 'longitude', 'location_address'])::text, 'UTF8'))
+  FROM notes n
+  UNION ALL
+  SELECT 'note_photos', id,
+         sha256(convert_to(to_jsonb(p)::text, 'UTF8'))
+  FROM note_photos p
+)
+SELECT expected.relation, count(row_id) AS row_count,
+       encode(sha256(COALESCE(string_agg(fingerprint, ''::bytea ORDER BY row_id), ''::bytea)), 'hex') AS fingerprint
+FROM (VALUES ('users'), ('notes'), ('note_photos')) AS expected(relation)
+LEFT JOIN row_fingerprints USING (relation)
+GROUP BY expected.relation
+ORDER BY expected.relation;
+
+COMMIT;
+```
+
+### Rehearsal and production migration
+
+1. Run the exact script on the isolated restored database first. Use the verification queries below and compare counts and fingerprints against its own pre-migration values.
+2. When rehearsal succeeds, run the exact script against the approved production target manually from the reviewed checkout. Stop on any error and investigate before retrying.
+3. After commit, verify both migration records, all column definitions and the check fingerprint. Confirm the existing notes have no locations on first application. Compare the user, note and attachment counts and fingerprints against the paused baseline. Verify read access as the API role and confirm the currently deployed API still works with the additive schema before replacing it.
+
+```powershell
+psql -X -v ON_ERROR_STOP=1 --dbname=service=quicknote_rehearsal -f api/migrations/002_note_location.sql
+# After rehearsal and approval, use the reviewed production profile.
+psql -X -v ON_ERROR_STOP=1 --dbname=service=quicknote_production -f api/migrations/002_note_location.sql
+```
+
+```sql
+SELECT version FROM schema_migrations
+WHERE version IN ('001_note_photos', '002_note_location')
+ORDER BY version;
+
+SELECT attname AS column_name, format_type(atttypid, atttypmod) AS data_type,
+       NOT attnotnull AS nullable, atthasdef AS has_default
+FROM pg_attribute
+WHERE attrelid = 'notes'::regclass
+  AND attnum > 0 AND NOT attisdropped
+  AND attname IN ('latitude', 'longitude', 'location_address')
+ORDER BY attname;
+
+SELECT conname, contype = 'c' AS is_check, convalidated AS validated, conenforced AS enforced,
+       encode(sha256(convert_to(pg_get_constraintdef(oid, false), 'UTF8')), 'hex')
+         = '6d9bb8be87eee0c7b41db585becd50ed3cdb0b3fa67ab59a8b6ee32680cd2749' AS matches_migration_002
+FROM pg_constraint
+WHERE conrelid = 'notes'::regclass AND conname = 'notes_location_check';
+
+SELECT count(*) AS previously_located_notes
+FROM notes
+WHERE latitude IS NOT NULL OR longitude IS NOT NULL OR location_address IS NOT NULL;
+
+-- Run as the API role to verify read access without returning any values.
+SELECT latitude, longitude, location_address FROM notes LIMIT 0;
+```
+
+### Backend deployment and verification
+
+1. Deploy the reviewed and merged backend only after successful migration verification. Confirm the server starts, which means both guards passed. Verify `GET /health`.
+2. Smoke-test authentication, profile and note operations, then the existing singular and plural photo routes. On a disposable authenticated test note, verify location creation, preservation during a text-only edit, replacement and removal. Delete the test note and verify compatibility with the current Android app before ending the maintenance window.
+
+### Rollback
+
+A previous compatible API can generally run with the additive nullable columns in place. Roll back the API while retaining migration 002 and any saved locations. Avoid dropping the columns or deleting the migration record as part of routine rollback. Restoring a backup over newer user data requires explicit reconciliation and authorisation. If migration fails, verify that the transaction rolled back and investigate before retrying.
+
+Automated verification uses synthetic databases only. Rehearsal against an approved production backup, production migration, deployment and device smoke testing remain operator steps.
 
 ## Test on disposable PostgreSQL
 
@@ -158,12 +269,14 @@ try {
     if ($photoResult -ne 0 -or $locationResult -ne 0) { throw "Migration test exit codes: photo=$photoResult location=$locationResult" }
 } finally {
     docker --context desktop-linux stop $quickNotePg
+    $quickNoteRemaining = docker --context desktop-linux ps -a --filter "id=$quickNotePg" --format '{{.ID}}'
+    if ($LASTEXITCODE -ne 0 -or $quickNoteRemaining) { throw 'Could not verify SQL container removal' }
 }
 ```
 
 The photo suite checks legacy row preservation, byte-for-byte import, nullable MIME values, timestamp fallbacks, repeated execution, direct attachment deletion and cascading deletion. The location suite checks preservation, valid and invalid locations, repeated execution, the prerequisite and transaction rollback. Its two deliberate migration failures print errors while the suite itself must exit successfully.
 
-Both unchanged SQL suites passed again during Task 3 on local PostgreSQL 18.7 using Docker Desktop and the `desktop-linux` context. The photo suite and the location suite each exited with status 0. The location prerequisites and rollback checks observed the two expected SQL failures. The container was removed after the runs.
+Both unchanged SQL suites passed during Task 4 on local PostgreSQL 18.7 using Docker Desktop and the `desktop-linux` context. Each exited with status 0. The location suite observed the two expected errors for a missing prerequisite and a deliberate rollback fixture. A synthetic dump and restore rehearsal also passed using the deployment queries. User, note and photo fingerprints matched before and after migration, and the schema matched the expected definition. The container's network isolation and read-only mounts were verified before testing, and the container was removed afterwards.
 
 ## Test the backend
 
@@ -198,4 +311,4 @@ try {
 }
 ```
 
-Task 3 verification on PostgreSQL 18.7 and Node.js 24.11.1 passed all 41 Node.js tests with zero failures, cancellations or skips. This includes seven validation, six location model, ten location route, four photo model, eight photo route and six actual-server regression tests. The restart test confirmed that the saved location and new attachment survived, the deleted migrated attachment stayed deleted and the health endpoint responded. The PostgreSQL port was verified as loopback-only, and the disposable Node.js test container was removed.
+Task 4 passed all 55 Node.js tests on PostgreSQL 18.7 and Node.js 24.11.1, with zero failures, cancellations or skips. This includes seven validation, six location model, ten location route, four photo model, eight photo route and twenty actual-server tests. Fourteen invalid startup scenarios exited with status 1 before initialisation or listening. The complete schema passed the guards and the health check. Controlled request and database failures preserved the previous note and photo rows and kept sentinel private data out of captured logs. Restart preserved the saved location and new attachment and did not restore the deleted migrated photo. The PostgreSQL binding was verified as loopback-only, and the disposable container was removed.

@@ -1,7 +1,7 @@
 const express = require('express');
 const cors = require('cors');
 require('dotenv').config();
-const { initDb, requirePhotoSchema } = require('./db');
+const { initDb, requirePhotoSchema, requireLocationSchema, SchemaReadinessError } = require('./db');
 const authRoutes = require('./routes/authRoutes');
 const userRoutes = require('./routes/userRoutes');
 const noteRoutes = require('./routes/noteRoutes');
@@ -45,19 +45,23 @@ async function startServer() {
     );
 
     if (missingEnvVars.length > 0) {
-      throw new Error(
-        `Missing required environment variables: ${missingEnvVars.join(', ')}`
-      );
+      console.error(`Failed to start server. Missing required environment variables: ${missingEnvVars.join(', ')}`);
+      process.exit(1);
     }
 
     await requirePhotoSchema();
+    await requireLocationSchema();
     await initDb();
 
     const server = app.listen(PORT, process.env.QUICKNOTE_BIND_HOST, () => {
       console.log(`QuickNote API running on port ${server.address().port}`);
     });
   } catch (error) {
-    console.error('Failed to start server:', error);
+    if (error instanceof SchemaReadinessError) {
+      console.error(error.message);
+    } else {
+      console.error('Failed to start server. Check database connectivity, schema and permissions.');
+    }
     process.exit(1);
   }
 }
