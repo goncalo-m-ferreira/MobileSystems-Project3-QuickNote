@@ -65,8 +65,11 @@ import pt.goncalomferreira.quicknote.attachments.decodeAttachment
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.auth.SessionManager
 import pt.goncalomferreira.quicknote.data.AppDatabase
+import pt.goncalomferreira.quicknote.location.AndroidLocationAddressResolver
 import pt.goncalomferreira.quicknote.location.FusedDeviceLocationProvider
+import pt.goncalomferreira.quicknote.location.LocationAddressResolver
 import pt.goncalomferreira.quicknote.location.LocationPermissionState
+import pt.goncalomferreira.quicknote.location.openLocationInMaps
 import pt.goncalomferreira.quicknote.model.NoteLocationChange
 import pt.goncalomferreira.quicknote.network.ApiClient
 import java.io.File
@@ -172,7 +175,10 @@ class NoteEditActivity : AppCompatActivity() {
                     locationAccessForTest ?: EditorLocationAccess(FusedDeviceLocationProvider.create(context)) {
                         LocationPermissionState.current(context)
                     },
-                    accountSession::observeSessionAccess
+                    accountSession::observeSessionAccess,
+                    addressResolverForTest ?: if (locationAccessForTest == null) {
+                        AndroidLocationAddressResolver.create(context)
+                    } else null
                 )))
         })[NoteEditorViewModel::class.java]
 
@@ -236,6 +242,11 @@ class NoteEditActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.locationRemove).setOnClickListener { editor.removeLocation() }
         findViewById<View>(R.id.locationUndo).setOnClickListener { editor.undoLocationChange() }
+        findViewById<View>(R.id.locationFindAddress).setOnClickListener {
+            if (editor.state.value.location.addressLookup == EditorAddressLookup.FINDING) editor.cancelAddressLookup()
+            else editor.findAddress()
+        }
+        findViewById<View>(R.id.locationOpenMaps).setOnClickListener { openMaps() }
         findViewById<View>(R.id.locationCancel).setOnClickListener { editor.cancelLocation() }
         findViewById<View>(R.id.locationContinue).setOnClickListener {
             if (editor.continueLocationPermission()) launchLocationPermission()
@@ -510,6 +521,30 @@ class NoteEditActivity : AppCompatActivity() {
                 getString(R.string.location_retained, feedback)
             } else feedback
         }
+        val findingAddress = draft.addressLookup == EditorAddressLookup.FINDING
+        val addressStatus = when (draft.addressLookup) {
+            EditorAddressLookup.FINDING -> R.string.address_finding
+            EditorAddressLookup.UNAVAILABLE -> if (location?.address == null) R.string.address_unavailable
+                else R.string.address_previous_kept
+            null -> null
+        }
+        findViewById<TextView>(R.id.locationAddressStatus).apply {
+            isVisible = location != null && addressStatus != null
+            text = addressStatus?.let { getString(it) }
+        }
+        findViewById<Button>(R.id.locationFindAddress).apply {
+            isVisible = location != null && (location.address == null || draft.addressLookup != null)
+            isEnabled = findingAddress || editor.canFindAddress()
+            setText(when (draft.addressLookup) {
+                EditorAddressLookup.FINDING -> R.string.address_cancel
+                EditorAddressLookup.UNAVAILABLE -> R.string.address_retry
+                null -> R.string.address_find
+            })
+        }
+        findViewById<View>(R.id.locationOpenMaps).apply {
+            isVisible = location != null
+            isEnabled = editor.canInteract()
+        }
         val canEdit = editor.canEditLocation()
         findViewById<Button>(R.id.locationRequest).apply {
             isVisible = draft.operation == null
@@ -532,6 +567,16 @@ class NoteEditActivity : AppCompatActivity() {
             isVisible = draft.operation == null && draft.feedback == EditorLocationFeedback.PERMISSION_DENIED &&
                 !showLocationPermissionRationale()
             isEnabled = canEdit
+        }
+    }
+
+    private fun openMaps() {
+        if (isFinishing || isDestroyed) return
+        val location = editor.locationForMap() ?: return
+        if (openLocationInMaps(location, mapLaunchForTest ?: { startActivity(it) })) {
+            editor.cancelAddressLookup()
+        } else {
+            toast(R.string.location_map_unavailable)
         }
     }
 
@@ -681,6 +726,7 @@ class NoteEditActivity : AppCompatActivity() {
             return
         }
         val leave = {
+            editor.cancelAddressLookup()
             if (note.galleryPickerMode != null) editor.cancelGallerySelection()
             if (signIn) redirectToLogin() else finish()
         }
@@ -850,7 +896,10 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
-        if (::editor.isInitialized && !isChangingConfigurations) editor.cancelLocation(showFeedback = false)
+        if (::editor.isInitialized && !isChangingConfigurations) {
+            editor.cancelLocation(showFeedback = false)
+            editor.cancelAddressLookup()
+        }
         super.onDestroy()
         speechRecognizer?.destroy()
         speechRecognizer = null
@@ -859,6 +908,12 @@ class NoteEditActivity : AppCompatActivity() {
     internal companion object {
         @VisibleForTesting
         var locationAccessForTest: EditorLocationAccess? = null
+
+        @VisibleForTesting
+        var addressResolverForTest: LocationAddressResolver? = null
+
+        @VisibleForTesting
+        var mapLaunchForTest: ((Intent) -> Unit)? = null
     }
 }
 

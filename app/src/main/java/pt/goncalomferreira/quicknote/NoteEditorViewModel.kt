@@ -34,10 +34,14 @@ import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
 import pt.goncalomferreira.quicknote.attachments.prepareGalleryPhoto
 import pt.goncalomferreira.quicknote.attachments.viewerSources
 import pt.goncalomferreira.quicknote.data.NoteDao
+import pt.goncalomferreira.quicknote.location.AddressDetail
+import pt.goncalomferreira.quicknote.location.AddressResolutionResult
 import pt.goncalomferreira.quicknote.location.DeviceLocationProvider
+import pt.goncalomferreira.quicknote.location.LocationAddressResolver
 import pt.goncalomferreira.quicknote.location.LocationAcquisitionResult
 import pt.goncalomferreira.quicknote.location.LocationPermissionState
 import pt.goncalomferreira.quicknote.model.Note
+import pt.goncalomferreira.quicknote.model.NoteLocation
 import pt.goncalomferreira.quicknote.model.cachedLocation
 import pt.goncalomferreira.quicknote.model.NoteLocationChange
 import pt.goncalomferreira.quicknote.network.ApiClient
@@ -69,13 +73,16 @@ internal data class EditorLocationReading(
     val ageMillis: Long
 )
 
+internal enum class EditorAddressLookup { FINDING, UNAVAILABLE }
+
 internal data class EditorLocationDraft(
     val change: NoteLocationChange = NoteLocationChange.Unchanged,
     val reading: EditorLocationReading? = null,
     val operation: EditorLocationOperation? = null,
     val feedback: EditorLocationFeedback? = null,
     val unconfirmedSave: Boolean = false,
-    val permissionCallbackPending: Boolean = false
+    val permissionCallbackPending: Boolean = false,
+    val addressLookup: EditorAddressLookup? = null
 )
 
 internal data class EditorLocationAccess(
@@ -120,7 +127,8 @@ internal class NoteEditorViewModel(
     val attachments: NoteAttachmentViewModel,
     private val api: ApiService = ApiClient.apiService,
     private val locationAccess: EditorLocationAccess? = null,
-    observeSession: ((() -> Unit) -> (() -> Unit))? = null
+    observeSession: ((() -> Unit) -> (() -> Unit))? = null,
+    private val addressResolver: LocationAddressResolver? = null
 ) : ViewModel() {
     private val captureDir = File(cacheDir, "note-camera")
     private val mutableState = MutableStateFlow(NoteEditorState(
@@ -135,6 +143,8 @@ internal class NoteEditorViewModel(
     private val editorResumed = MutableStateFlow(false)
     private var locationJob: Job? = null
     private var locationGeneration = 0L
+    private var addressJob: Job? = null
+    private var addressGeneration = 0L
     private val stopObservingSession = observeSession?.invoke(::checkSession)
     var isViewingPhoto = false
         private set
@@ -173,6 +183,7 @@ internal class NoteEditorViewModel(
         if (state.value.sessionInvalidated) return false
         if (tokenForOwner() != null) return true
         cancelLocation(showFeedback = false)
+        cancelAddressLookup()
         mutableState.value = state.value.copy(note = null, location = EditorLocationDraft(), sessionInvalidated = true)
         return false
     }
@@ -196,15 +207,16 @@ internal class NoteEditorViewModel(
     }
 
     fun onEditorStopped(changingConfigurations: Boolean) {
-        if (!changingConfigurations && state.value.location.operation == EditorLocationOperation.ACQUIRING) {
-            cancelLocation()
-        }
+        if (changingConfigurations) return
+        if (state.value.location.operation == EditorLocationOperation.ACQUIRING) cancelLocation()
+        cancelAddressLookup()
     }
 
     /** Returns true only when this explicit action owns a new permission launcher invocation. */
     fun requestLocation(showRationale: Boolean = false): Boolean {
         val access = locationAccess ?: return false
         if (!editorResumed.value || !checkSession() || !canRequestLocation()) return false
+        cancelAddressLookup()
         updateLocation(state.value.location.copy(feedback = null))
         if (access.permission() != LocationPermissionState.NONE) {
             startLocationAcquisition(access)
@@ -324,12 +336,14 @@ internal class NoteEditorViewModel(
             val location = result.location.copy(address = null)
             val change = if (location == state.value.savedLocation) NoteLocationChange.Unchanged
             else NoteLocationChange.Replaced(location)
+            val reading = EditorLocationReading(
+                result.permission, result.accuracyMetres?.takeIf { it.isFinite() && it >= 0f }, result.ageMillis
+            )
             updateLocation(EditorLocationDraft(
                 change = change,
-                reading = if (change is NoteLocationChange.Replaced) EditorLocationReading(
-                    result.permission, result.accuracyMetres?.takeIf { it.isFinite() && it >= 0f }, result.ageMillis
-                ) else null
+                reading = reading.takeIf { change is NoteLocationChange.Replaced || addressResolver != null }
             ))
+            startAddressLookup(location, reading)
             return
         }
         val feedback = when (result) {
@@ -357,6 +371,82 @@ internal class NoteEditorViewModel(
         cancelled?.cancel()
     }
 
+    fun canFindAddress(): Boolean =
+        addressResolver != null && canInteract() && !state.value.creationUncertain &&
+            state.value.effectiveLocation != null && state.value.location.addressLookup != EditorAddressLookup.FINDING
+
+    fun findAddress() {
+        if (!editorResumed.value || !checkSession() || !canFindAddress()) return
+        startAddressLookup(checkNotNull(state.value.effectiveLocation), state.value.location.reading)
+    }
+
+    private fun startAddressLookup(location: NoteLocation, reading: EditorLocationReading?) {
+        val resolver = addressResolver ?: return
+        if (!editorResumed.value || !checkSession() || !canFindAddress()) return
+        // Saved locations have no grant or accuracy metadata. Use an area description for them.
+        val detail = if (reading?.permission == LocationPermissionState.PRECISE &&
+            reading.accuracyMetres?.let { it <= 100f } == true
+        ) AddressDetail.STREET else AddressDetail.AREA
+        val generation = ++addressGeneration
+        val job = viewModelScope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
+            try {
+                editorResumed.first { it }
+                ensureActive()
+                if (generation != addressGeneration || !checkSession()) return@launch
+                val result = try {
+                    resolver.resolve(location, detail)
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    AddressResolutionResult.ProviderFailure
+                }
+                editorResumed.first { it }
+                ensureActive()
+                if (generation != addressGeneration || !checkSession() || state.value.exit != null ||
+                    state.value.effectiveLocation != location
+                ) {
+                    return@launch
+                }
+                val address = (result as? AddressResolutionResult.Resolved)?.address
+                val enriched = address?.let { NoteLocation.validated(location.latitude, location.longitude, it) }
+                val draft = state.value.location
+                if (enriched == null) {
+                    updateLocation(draft.copy(addressLookup = EditorAddressLookup.UNAVAILABLE))
+                } else {
+                    val change = if (enriched == state.value.savedLocation) NoteLocationChange.Unchanged
+                        else NoteLocationChange.Replaced(enriched)
+                    updateLocation(draft.copy(
+                        change = change, addressLookup = null,
+                        unconfirmedSave = draft.unconfirmedSave && change != NoteLocationChange.Unchanged
+                    ))
+                }
+            } finally {
+                if (generation == addressGeneration) {
+                    addressJob = null
+                    val draft = state.value.location
+                    if (draft.addressLookup == EditorAddressLookup.FINDING) {
+                        updateLocation(draft.copy(addressLookup = null))
+                    }
+                }
+            }
+        }
+        addressJob = job
+        updateLocation(state.value.location.copy(addressLookup = EditorAddressLookup.FINDING))
+        job.start()
+    }
+
+    fun cancelAddressLookup() {
+        if (state.value.location.addressLookup != EditorAddressLookup.FINDING) return
+        ++addressGeneration
+        val cancelled = addressJob
+        addressJob = null
+        updateLocation(state.value.location.copy(addressLookup = null))
+        cancelled?.cancel()
+    }
+
+    fun locationForMap(): NoteLocation? =
+        if (editorResumed.value && checkSession() && canInteract()) state.value.effectiveLocation else null
+
     fun removeLocation() {
         if (!canEditLocation() || state.value.effectiveLocation == null) return
         setLocationChange(if (state.value.savedLocation == null) {
@@ -369,6 +459,7 @@ internal class NoteEditorViewModel(
     }
 
     private fun setLocationChange(change: NoteLocationChange) {
+        cancelAddressLookup()
         updateLocation(EditorLocationDraft(
             change = change, permissionCallbackPending = state.value.location.permissionCallbackPending
         ))
@@ -635,6 +726,7 @@ internal class NoteEditorViewModel(
             return@runOperation
         }
 
+        cancelAddressLookup()
         mutableState.value = state.value.copy(attachmentProblem = null, syncResult = null)
         val request = NoteRequest(title, content, location)
         val apiNote = if (existingId == null) {
@@ -823,6 +915,7 @@ internal class NoteEditorViewModel(
     }
 
     private fun finish(exit: EditorExit) {
+        cancelAddressLookup()
         mutableState.value = state.value.copy(exit = exit)
     }
 
@@ -852,6 +945,7 @@ internal class NoteEditorViewModel(
     override fun onCleared() {
         stopObservingSession?.invoke()
         cancelLocation(showFeedback = false)
+        cancelAddressLookup()
         captureFile()?.delete()
         super.onCleared()
     }

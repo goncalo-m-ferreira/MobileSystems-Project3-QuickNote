@@ -187,7 +187,7 @@
     <string name="location_cancel_request">Cancel location request</string>
     <string name="location_continue">Continue</string>
     <string name="location_settings">App settings</string>
-    <string name="location_coordinates">Latitude %1$.3f°, longitude %2$.3f°</string>
+    <string name="location_coordinates">Latitude %1$.6f°, longitude %2$.6f°</string>
     <string name="location_coordinates_approximate">Latitude %1$.2f°, longitude %2$.2f°</string>
     <string name="location_approximate">Approximate location</string>
     <string name="location_accuracy">Reported accuracy: %1$.0f m</string>
@@ -207,4 +207,13 @@
     <string name="location_cancelled">Location request cancelled.</string>
     <string name="location_retained">%1$s Your previous location was kept.</string>
     <string name="location_save_unconfirmed">The note was saved, but the server did not confirm the location. The location change is still pending.</string>
+    <string name="address_online_notice">Adding a location or finding its address can use an online service to look up the coordinates.</string>
+    <string name="address_finding">Finding address…</string>
+    <string name="address_unavailable">Address unavailable. You can still use the coordinates.</string>
+    <string name="address_previous_kept">Address lookup was unsuccessful. The previous address was kept.</string>
+    <string name="address_find">Find address</string>
+    <string name="address_retry">Retry address lookup</string>
+    <string name="address_cancel">Cancel address lookup</string>
+    <string name="location_open_maps">Open in Maps</string>
+    <string name="location_map_unavailable">Could not open this location in a map app or browser.</string>
 </resources>

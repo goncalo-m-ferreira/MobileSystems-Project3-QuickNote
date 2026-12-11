@@ -52,7 +52,10 @@ import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
 import pt.goncalomferreira.quicknote.data.NoteDao
+import pt.goncalomferreira.quicknote.location.AddressDetail
+import pt.goncalomferreira.quicknote.location.AddressResolutionResult
 import pt.goncalomferreira.quicknote.location.DeviceLocationProvider
+import pt.goncalomferreira.quicknote.location.LocationAddressResolver
 import pt.goncalomferreira.quicknote.location.LocationAcquisitionResult
 import pt.goncalomferreira.quicknote.location.LocationPermissionState
 import pt.goncalomferreira.quicknote.model.Note
@@ -94,6 +97,7 @@ class NoteEditorViewModelTest {
     private lateinit var api: EditorApi
     private lateinit var dao: EditorDao
     private var signedIn = true
+    private var addressResolver: LocationAddressResolver? = null
     private val fix = NoteLocation(52.23, 21.01)
     private var permission = LocationPermissionState.PRECISE
     private var locationCalls = 0
@@ -1222,6 +1226,278 @@ class NoteEditorViewModelTest {
         assertNull(dao.note)
     }
 
+    @Test
+    fun coordinatesStageBeforeLookupAndConfirmedAddressSurvivesAttachmentRetry() = runBlocking {
+        val lookup = ControlledAddressLookup()
+        addressResolver = lookup
+        val editor = locationEditor()
+        acquireLocation = { reading() }
+        acquire(editor)
+        val pending = lookup.next()
+        assertEquals(fix, pending.location)
+        assertEquals(AddressDetail.STREET, pending.detail)
+        assertEquals(fix, editor.state.value.effectiveLocation)
+        assertEquals(EditorAddressLookup.FINDING, editor.state.value.location.addressLookup)
+        assertTrue(editor.canInteract())
+        assertNull(dao.note)
+        assertTrue(events.isEmpty())
+
+        val address = "Rua de São João, Łódź"
+        pending.reply.resume(AddressResolutionResult.Resolved(address))
+        awaitAddressIdle(editor)
+        val enriched = fix.copy(address = address)
+        assertEquals(enriched, editor.state.value.effectiveLocation)
+        assertEquals(NoteLocationChange.Replaced(enriched), editor.state.value.location.change)
+        assertEquals(42f, editor.state.value.location.reading?.accuracyMetres)
+        assertTrue(events.isEmpty())
+
+        editor.attachments.addPendingAttachment(source, "image/jpeg")
+        api.uploadFailure = { 413 }
+        saveDraft(editor)
+        assertEquals(Gson().toJsonTree(enriched), api.creationJson?.get("location"))
+        assertEquals(enriched, editor.state.value.savedLocation)
+        assertEquals(enriched, dao.note?.cachedLocation())
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertEquals(1, editor.attachments.state.value.pendingUploads.size)
+
+        api.uploadFailure = null
+        saveDraft(editor)
+        assertFalse(checkNotNull(api.updateJson).has("location"))
+        assertEquals(enriched, dao.note?.cachedLocation())
+        assertEquals(1, events.count { it == "create" })
+    }
+
+    @Test
+    fun failedLookupAndExplicitRetryUseTheSameCoordinatesAndSaveWithoutAnAddress() = runBlocking {
+        val lookup = ControlledAddressLookup()
+        addressResolver = lookup
+        val editor = locationEditor()
+        permission = LocationPermissionState.APPROXIMATE
+        acquireLocation = { reading(permission = LocationPermissionState.APPROXIMATE) }
+        acquire(editor)
+        val failed = lookup.next()
+        assertEquals(AddressDetail.AREA, failed.detail)
+        failed.reply.resume(AddressResolutionResult.Timeout)
+        awaitAddressIdle(editor)
+        assertEquals(EditorAddressLookup.UNAVAILABLE, editor.state.value.location.addressLookup)
+        assertEquals(fix, editor.state.value.effectiveLocation)
+
+        withContext(Dispatchers.Main) { editor.findAddress() }
+        val retry = lookup.next()
+        assertEquals(fix, retry.location)
+        assertEquals(AddressDetail.AREA, retry.detail)
+        retry.reply.resume(AddressResolutionResult.ProviderFailure)
+        awaitAddressIdle(editor)
+        assertEquals(1, locationCalls)
+        saveDraft(editor)
+        val json = checkNotNull(api.creationJson).getAsJsonObject("location")
+        assertEquals(Gson().toJsonTree(fix), json)
+        assertEquals(fix, dao.note?.cachedLocation())
+    }
+
+    @Test
+    fun savedCoordinateOnlyNoteIsEnrichedExplicitlyWithoutPermissionAndUndoIsClean() = runBlocking {
+        val lookup = ControlledAddressLookup()
+        addressResolver = lookup
+        val bare = WARSAW.copy(address = null)
+        seedLocatedNote(bare)
+        permission = LocationPermissionState.NONE
+        val editor = locationEditor(LOCAL_ID)
+        assertFalse(lookup.hasPendingRequest())
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+        assertEquals(bare, withContext(Dispatchers.Main) { editor.locationForMap() })
+        withContext(Dispatchers.Main) { editor.findAddress() }
+        val request = lookup.next()
+        assertEquals(bare, request.location)
+        assertEquals(AddressDetail.AREA, request.detail)
+        request.reply.resume(AddressResolutionResult.Resolved("Warszawa, Polska"))
+        awaitAddressIdle(editor)
+        val enriched = bare.copy(address = "Warszawa, Polska")
+        assertTrue(editor.hasUnsavedChanges("Title", "Content"))
+        assertEquals(enriched, editor.state.value.effectiveLocation)
+        assertEquals(bare, dao.note?.cachedLocation())
+        assertEquals(listOf("list"), events)
+        withContext(Dispatchers.Main) { editor.undoLocationChange() }
+        assertEquals(bare, editor.state.value.effectiveLocation)
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+
+        withContext(Dispatchers.Main) { editor.findAddress() }
+        lookup.next().reply.resume(AddressResolutionResult.Resolved("Warszawa, Polska"))
+        awaitAddressIdle(editor)
+        api.updateStatus = 400
+        saveDraft(editor)
+        assertEquals(enriched, editor.state.value.effectiveLocation)
+        assertEquals(bare, dao.note?.cachedLocation())
+        assertTrue(editor.hasUnsavedChanges("Title", "Content"))
+        api.updateStatus = null
+        saveDraft(editor)
+        assertEquals(Gson().toJsonTree(enriched), api.updateJson?.get("location"))
+        assertEquals(enriched, dao.note?.cachedLocation())
+        assertEquals(0, locationCalls)
+    }
+
+    @Test
+    fun failedExplicitLookupKeepsAddressAndNewAcquisitionCannotCarryItForward() = runBlocking {
+        val lookup = ControlledAddressLookup()
+        addressResolver = lookup
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        withContext(Dispatchers.Main) { editor.findAddress() }
+        lookup.next().reply.resume(AddressResolutionResult.NoUsableAddress)
+        awaitAddressIdle(editor)
+        assertEquals(WARSAW, editor.state.value.effectiveLocation)
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+
+        acquireLocation = { reading().copy(accuracyMetres = 450f) }
+        acquire(editor)
+        val replacement = lookup.next()
+        assertEquals(AddressDetail.AREA, replacement.detail)
+        assertEquals(fix, editor.state.value.effectiveLocation)
+        replacement.reply.resume(AddressResolutionResult.Resolved("invalid\u0000address"))
+        awaitAddressIdle(editor)
+        assertEquals(EditorAddressLookup.UNAVAILABLE, editor.state.value.location.addressLookup)
+        assertNull(editor.state.value.effectiveLocation?.address)
+        withContext(Dispatchers.Main) { editor.undoLocationChange() }
+        assertEquals(WARSAW, editor.state.value.effectiveLocation)
+        assertEquals(listOf("list"), events)
+    }
+
+    @Test
+    fun identicalReacquisitionRemovalAndUndoRejectObsoleteAddressResults() = runBlocking {
+        val lookup = ControlledAddressLookup()
+        addressResolver = lookup
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        acquireLocation = { reading() }
+        acquire(editor)
+        val first = lookup.next()
+        acquire(editor)
+        val second = lookup.next()
+        assertEquals(first.location, second.location)
+        first.reply.resume(AddressResolutionResult.Resolved("Obsolete"))
+        withContext(Dispatchers.Main) {
+            assertEquals(fix, editor.state.value.effectiveLocation)
+            assertEquals(EditorAddressLookup.FINDING, editor.state.value.location.addressLookup)
+            editor.removeLocation()
+            assertNull(editor.locationForMap())
+        }
+        second.reply.resume(AddressResolutionResult.Resolved("Removed"))
+        withContext(Dispatchers.Main) {
+            assertEquals(NoteLocationChange.Removed, editor.state.value.location.change)
+            editor.undoLocationChange()
+        }
+        acquire(editor)
+        val third = lookup.next()
+        withContext(Dispatchers.Main) { editor.undoLocationChange() }
+        third.reply.resume(AddressResolutionResult.Resolved("Reverted"))
+        withContext(Dispatchers.Main) {
+            assertEquals(WARSAW, editor.state.value.effectiveLocation)
+            assertNull(editor.state.value.location.addressLookup)
+            assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+        }
+        assertEquals(listOf("list"), events)
+    }
+
+    @Test
+    fun saveWhileAddressIsPendingDoesNotWaitOrSendAnotherUpdate() = runBlocking {
+        val lookup = ControlledAddressLookup()
+        addressResolver = lookup
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        acquireLocation = { reading() }
+        acquire(editor)
+        val pending = lookup.next()
+        assertEquals(fix, withContext(Dispatchers.Main) { editor.locationForMap() })
+        saveDraft(editor)
+        assertEquals(EditorExit.SAVED, editor.state.value.exit)
+        assertEquals(Gson().toJsonTree(fix), api.updateJson?.get("location"))
+        assertEquals(fix, dao.note?.cachedLocation())
+        pending.reply.resume(AddressResolutionResult.Resolved("Too late"))
+        withContext(Dispatchers.Main) {
+            assertEquals(fix, editor.state.value.savedLocation)
+            assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        }
+        assertEquals(1, events.count { it == "update" })
+    }
+
+    @Test
+    fun backgroundSessionChangeAndClearDiscardLateLookupResultsWithoutRestarting() = runBlocking {
+        val lookup = ControlledAddressLookup()
+        addressResolver = lookup
+        val editor = locationEditor()
+        acquireLocation = { reading() }
+        acquire(editor)
+        val background = lookup.next()
+        withContext(Dispatchers.Main) {
+            editor.onEditorPaused()
+            editor.onEditorStopped(changingConfigurations = false)
+            editor.onEditorResumed()
+        }
+        background.reply.resume(AddressResolutionResult.Resolved("Background"))
+        withContext(Dispatchers.Main) {
+            assertEquals(fix, editor.state.value.effectiveLocation)
+            assertFalse(lookup.hasPendingRequest())
+            editor.findAddress()
+        }
+        val switched = lookup.next()
+        withContext(Dispatchers.Main) {
+            signedIn = false
+            assertFalse(editor.checkSession())
+            signedIn = true
+            assertNull(editor.locationForMap())
+        }
+        switched.reply.resume(AddressResolutionResult.Resolved("Previous session"))
+        val nextEditor = locationEditor()
+        acquire(nextEditor)
+        val cleared = lookup.next()
+        withContext(Dispatchers.Main) { stores.last().clear() }
+        cleared.reply.resume(AddressResolutionResult.Resolved("Cleared"))
+        withContext(Dispatchers.Main) {
+            assertNull(editor.state.value.effectiveLocation)
+            assertTrue(editor.state.value.sessionInvalidated)
+            assertEquals(fix, nextEditor.state.value.effectiveLocation)
+            assertNull(nextEditor.state.value.location.addressLookup)
+        }
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun ambiguousCreationWithAnEnrichedLocationStillBlocksAnotherPost() = runBlocking {
+        addressResolver = LocationAddressResolver { _, _ -> AddressResolutionResult.Resolved("Synthetic locality") }
+        val editor = locationEditor()
+        acquireLocation = { reading() }
+        acquire(editor)
+        awaitAddressIdle(editor)
+        api.loseCreateResponse = true
+        saveDraft(editor)
+        assertTrue(editor.state.value.creationUncertain)
+        assertEquals("Synthetic locality", api.creationJson?.getAsJsonObject("location")?.get("address")?.asString)
+        saveDraft(editor)
+        assertEquals(listOf("create"), events)
+    }
+
+    private class ControlledAddressLookup : LocationAddressResolver {
+        data class Request(
+            val location: NoteLocation,
+            val detail: AddressDetail,
+            val reply: Continuation<AddressResolutionResult>
+        )
+
+        private val requests = Channel<Request>(Channel.UNLIMITED)
+
+        override suspend fun resolve(location: NoteLocation, detail: AddressDetail): AddressResolutionResult =
+            // Deliberately allow an obsolete result to arrive after cancellation.
+            suspendCoroutine { check(requests.trySend(Request(location, detail, it)).isSuccess) }
+
+        suspend fun next(): Request = withTimeout(5_000) { requests.receive() }
+
+        fun hasPendingRequest(): Boolean = requests.tryReceive().isSuccess
+    }
+
+    private suspend fun awaitAddressIdle(editor: NoteEditorViewModel) {
+        withTimeout(5_000) { editor.state.first { it.location.addressLookup != EditorAddressLookup.FINDING } }
+    }
+
     private fun seedLocatedNote(location: NoteLocation = WARSAW) {
         dao.note = Note(LOCAL_ID, "Title", "Content", remoteId = REMOTE_ID, ownerEmail = OWNER).withLocation(location)
         api.serverLocation = Gson().toJsonTree(location)
@@ -1280,7 +1556,8 @@ class NoteEditorViewModelTest {
                         locationCalls++
                         return acquireLocation()
                     }
-                }, { permission })
+                }, { permission }),
+                addressResolver = addressResolver
             )
         ))
     }

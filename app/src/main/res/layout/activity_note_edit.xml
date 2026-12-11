@@ -150,9 +150,23 @@
                     android:textColor="@color/quicknote_text_secondary" />
 
                 <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/address_online_notice"
+                    android:textColor="@color/quicknote_text_secondary" />
+
+                <TextView
                     android:id="@+id/locationAddress"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:visibility="gone"
+                    android:textColor="@color/quicknote_text_secondary" />
+
+                <TextView
+                    android:id="@+id/locationAddressStatus"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:accessibilityLiveRegion="polite"
                     android:visibility="gone"
                     android:textColor="@color/quicknote_text_secondary" />
 
@@ -230,6 +244,34 @@
                         android:layout_weight="1"
                         android:minHeight="48dp"
                         android:text="@string/location_cancel_request"
+                        android:textColor="@color/quicknote_attachment_action"
+                        android:visibility="gone" />
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal">
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/locationFindAddress"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minHeight="48dp"
+                        android:text="@string/address_find"
+                        android:textColor="@color/quicknote_attachment_action"
+                        android:visibility="gone" />
+
+                    <com.google.android.material.button.MaterialButton
+                        android:id="@+id/locationOpenMaps"
+                        style="@style/Widget.Material3.Button.TextButton"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:minHeight="48dp"
+                        android:text="@string/location_open_maps"
                         android:textColor="@color/quicknote_attachment_action"
                         android:visibility="gone" />
                 </LinearLayout>

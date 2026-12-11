@@ -88,7 +88,7 @@ gradlew.bat :app:dependencyInsight --dependency play-services-location --configu
 
 ## Note editor
 
-The note editor loads the saved location from the owner-scoped note. Its retained ViewModel keeps one optional `NoteLocationChange` and derives the displayed location from that change and the saved note. Add and Replace stage a validated device fix with no address. Remove stages an explicit removal for a saved location, or clears an unsaved addition on a note that started without a location. Undo restores the complete saved state, including its address. Reacquiring identical coordinates with the same address normalises to `Unchanged`.
+The note editor loads the saved location from the owner-scoped note. Its retained ViewModel keeps one optional `NoteLocationChange` and derives the displayed location from that change and the saved note. Add and Replace stage a validated device fix before attempting address resolution. Remove stages an explicit removal for a saved location, or clears an unsaved addition on a note that started without a location. Undo restores the complete saved state, including its address. Reacquiring identical coordinates with the same address normalises to `Unchanged`.
 
 Only Add or Replace can initiate permission handling. The editor uses a single Activity Result launcher for both foreground permissions, reads the current grant after the callback, and accepts approximate access without requesting an upgrade. It gives a rationale where Android recommends one and can offer an explicit App settings action after denial. Returning from settings requires a new Add or Replace action. Acquired approximate readings are labelled and displayed with fewer decimal places. Reported accuracy, when available, and fix age belong to the in-memory reading. Saved locations display their coordinates and any saved address without assuming an accuracy or permission level.
 
@@ -100,7 +100,7 @@ Location errors and cancellation preserve the effective location and the prior e
 
 ### Saving and attachment recovery
 
-Save takes the pending location change into the existing authenticated note request. `Unchanged` omits the field, `Removed` sends JSON null and `Replaced` sends the new coordinates and any address. A newly acquired location has no address, so it cannot carry forward an obsolete address. The editor writes confirmed note data through the existing owner-scoped Room pathway. A rejected request leaves the previous saved note and the pending edit available.
+Save takes the pending location change into the existing authenticated note request. `Unchanged` omits the field, `Removed` sends JSON null and `Replaced` sends the new coordinates and any address. A newly acquired location starts without an address, so it cannot carry forward an obsolete address. The editor writes confirmed note data through the existing owner-scoped Room pathway. A rejected request leaves the previous saved note and the pending edit available.
 
 An explicit null or valid location in a successful response makes the server's value authoritative. The editor reconciles it before photo synchronisation. If a photo operation or follow-up refresh fails, the remote note ID, the confirmed location and unresolved attachment work remain available. The next Save omits the already confirmed location unless the user has staged another change. Missing or malformed refresh data preserves the last valid cached location.
 
@@ -112,7 +112,33 @@ The final debug build succeeded. The disposable API 35 emulator `QuickNote_Task3
 
 The tests cover staged edits and dirty state, permission ownership and live grant changes, cancellation and obsolete results, session invalidation, operation guards, request JSON, cache authority and attachment recovery. Actual Activity recreation is exercised for a pending permission request, an in-flight acquisition and an unsaved location. The permission test intercepts the AndroidX request and supplies a simulated result. The layout tests use synthetic window insets for keyboard and scrolling checks. GPS, system permission dialogs and emulator location simulation still require the manual checks below.
 
-### Manual verification checklist
+## Address resolution and external maps
+
+Add or Replace stages the acquired coordinates immediately and starts an independent address lookup. The editor keeps the fix's permission and accuracy metadata in memory. A successful result updates the same staged replacement without changing the coordinates. Failed or cancelled lookup leaves the location usable and preserves any previous address. Find address and Retry address lookup operate on the effective coordinates and need neither a fresh fix nor a location permission prompt. Opening a note, returning from Maps and Activity recreation do not start a lookup. An explicit lookup that adds an address to a saved coordinate-only location creates an unsaved replacement. Undo restores the whole saved location.
+
+### Android Geocoder and address selection
+
+The app requests at most one result from the native Geocoder using the current default locale. Geocoder may return results in another language. The availability check establishes whether Android has an implementation. Actual resolution depends on that implementation and can require Internet access. The editor explains that the system-provided service may receive the coordinates. A missing implementation, no valid result, a timeout and provider failure are distinguished by the resolver and shown as supplementary address feedback in the editor. Device location remains usable offline or when geocoding fails. [Geocoder reference](https://developer.android.com/reference/android/location/Geocoder)
+
+On API 33 and later the callback API delivers a result or error to a cancellable suspension. The first callback wins, and late responses are ignored. On API 24 to 32 the blocking call runs on a single shared worker with no queue. Both paths have a 9-second caller deadline. Cancellation or timeout stops the editor waiting and discards results. The legacy worker attempts interruption, but a stalled system call may keep occupying that worker. Additional legacy requests fail promptly while it is occupied. The listener API provides no way to cancel the underlying request. [GeocodeListener reference](https://developer.android.com/reference/android/location/Geocoder.GeocodeListener)
+
+For a newly acquired fix with precise permission and reported accuracy within 100 metres, the resolver prefers the first valid full address line or combines usable street, locality, administrative area, country and postal code components. The description is an estimate for the coordinates. Approximate fixes, fixes with unknown or larger accuracy and saved locations with no acquisition metadata use locality, administrative area and country only. Duplicate structured components are removed. A shorter valid area description can replace an unusable full line. The existing note validator rejects blank, invalid and overlong values. Android Address objects and lookup metadata remain outside Room and the API.
+
+### Ownership, saving and map launch
+
+The ViewModel owns one address job and guards its result by generation, effective location, foreground state and authenticated session. Replace, Remove, Undo, Save, Cancel address lookup, leaving the editor, normal backgrounding, session invalidation and ViewModel clearance invalidate the appropriate lookup. Recreation retains a valid request and its staged result without launching another lookup. After process death the unsaved address and lookup are lost along with the unsaved coordinates.
+
+Save stays enabled while only the address is pending. It captures the current mutation and cancels any in-flight lookup before sending the existing authenticated note request. The three-state JSON contract and the owner-scoped Room confirmation pathway still apply. A confirmed address survives an attachment failure, and attachment recovery omits the already confirmed location. A late Geocoder response cannot initiate a save or another HTTP request. Uncertain creation and incomplete authoritative responses retain their existing handling.
+
+Open in Maps is an explicit action for the effective saved or staged location. The app attempts a generic `geo:0,0?q=latitude,longitude` ACTION_VIEW intent and, if it cannot launch one, tries the fixed HTTPS Google Maps search URL with `api=1` and an encoded coordinate query. It uses the original validated numbers and decimal points regardless of locale. Only coordinates are shared with the external app or browser. A successful map launch cancels any lookup and leaving Maps preserves the in-memory draft. [Android map intents](https://developers.google.com/maps/documentation/android-sdk/intents), [Google Maps URLs](https://developers.google.com/maps/documentation/urls/get-started), [Android package visibility](https://developer.android.com/training/package-visibility/use-cases)
+
+### Task 4 verification
+
+The final debug build succeeded. The disposable `QuickNote_Task4_API_35` emulator (`emulator-5580`, API 35) ran **131 instrumented tests**, comprising 108 baseline tests and 23 new tests, with zero failures, errors or skips in the XML report. The Gradle JVM unit test task reported `NO-SOURCE`.
+
+The new tests cover synthetic Geocoder callbacks, Unicode and address selection, the legacy worker's deadline and lack of a queue, editor ownership and cancellation, saving during lookup, attachment recovery, and map intents and fallback. The suite uses actual Activity recreation with a fake resolver and map launcher. The API 24 to 32 strategy was exercised with an injected blocking implementation on API 35. Native legacy-device Geocoder, real network geocoding and external map handlers still need manual verification.
+
+### Manual verification checklist for Task 5
 
 These checks remain to be performed in an isolated test environment with synthetic notes.
 
@@ -121,4 +147,7 @@ These checks remain to be performed in an isolated test environment with synthet
 - Verify a physical-device fix and a simulated emulator fix. Check approximate formatting, reported accuracy, device location disabled and cancellation while replacing a location.
 - Rotate during acquisition and with a staged draft. Background the app during acquisition, then return. Check account changes and process restart after a permission downgrade.
 - Save, reopen, replace, remove and undo. Discard a location-only edit. Exercise a note save with a failed photo operation and retry the attachment work.
-- Check keyboard and scroll reachability in portrait and landscape, plus TalkBack labels for the location controls and feedback.
+- Check keyboard, scrolling, TalkBack and long addresses in portrait and landscape.
+- Exercise successful reverse geocoding, lack of connectivity and an unavailable geocoder. Check that approximate readings show an area description. Cancel lookup, retry explicitly and save while lookup is still pending.
+- Open a staged location in Maps and a saved location with Android location permission denied. Confirm that returning preserves the text, location and attachment drafts and starts no further work. Check the browser fallback without a geo handler, and the error when neither handler is available.
+- Rotate during lookup, background and return, then exercise process restart. Verify camera, gallery, viewer, dictation and attachment recovery alongside the location workflow.
