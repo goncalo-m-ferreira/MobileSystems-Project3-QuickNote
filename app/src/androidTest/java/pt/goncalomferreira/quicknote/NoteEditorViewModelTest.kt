@@ -22,7 +22,9 @@ import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
@@ -50,6 +52,9 @@ import pt.goncalomferreira.quicknote.attachments.NoteAttachmentViewModel
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
 import pt.goncalomferreira.quicknote.data.NoteDao
+import pt.goncalomferreira.quicknote.location.DeviceLocationProvider
+import pt.goncalomferreira.quicknote.location.LocationAcquisitionResult
+import pt.goncalomferreira.quicknote.location.LocationPermissionState
 import pt.goncalomferreira.quicknote.model.Note
 import pt.goncalomferreira.quicknote.model.NoteLocation
 import pt.goncalomferreira.quicknote.model.NoteLocationChange
@@ -58,6 +63,7 @@ import pt.goncalomferreira.quicknote.model.withLocation
 import pt.goncalomferreira.quicknote.network.ApiNote
 import pt.goncalomferreira.quicknote.network.ApiPhoto
 import pt.goncalomferreira.quicknote.network.ApiService
+import pt.goncalomferreira.quicknote.network.MessageResponse
 import pt.goncalomferreira.quicknote.network.NoteRequest
 import pt.goncalomferreira.quicknote.network.NoteResponse
 import pt.goncalomferreira.quicknote.network.PhotoUploadResponse
@@ -72,6 +78,9 @@ import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import kotlin.coroutines.Continuation
+import kotlin.coroutines.resume
+import kotlin.coroutines.suspendCoroutine
 
 private const val OWNER = "editor-test@example.invalid"
 private const val REMOTE_ID = 42L
@@ -85,6 +94,10 @@ class NoteEditorViewModelTest {
     private lateinit var api: EditorApi
     private lateinit var dao: EditorDao
     private var signedIn = true
+    private val fix = NoteLocation(52.23, 21.01)
+    private var permission = LocationPermissionState.PRECISE
+    private var locationCalls = 0
+    private var acquireLocation: suspend () -> LocationAcquisitionResult = { error("Unexpected location request") }
     private val events = mutableListOf<String>()
     private val stores = mutableListOf<ViewModelStore>()
 
@@ -204,6 +217,7 @@ class NoteEditorViewModelTest {
         val secondEditor = editor(initialLocalId = LOCAL_ID)
         withContext(Dispatchers.Main) { checkNotNull(secondEditor.save("Title", "Content")) }.join()
         assertEquals(NoteLocationChange.Unchanged, api.lastUpdate?.location)
+        assertFalse(checkNotNull(api.updateJson).has("location"))
         assertEquals(newLocation, dao.note?.cachedLocation())
 
         val thirdEditor = editor(initialLocalId = LOCAL_ID)
@@ -713,6 +727,533 @@ class NoteEditorViewModelTest {
         assertTrue(events.isEmpty())
     }
 
+    @Test
+    fun newNoteStagesAnApproximateLocationInMemoryAndRemovingItIsClean() = runBlocking {
+        val editor = locationEditor()
+        assertNull(editor.state.value.effectiveLocation)
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertFalse(editor.hasUnsavedChanges("", ""))
+        assertEquals(0, locationCalls)
+
+        permission = LocationPermissionState.APPROXIMATE
+        acquireLocation = { reading(permission = LocationPermissionState.APPROXIMATE) }
+        acquire(editor)
+
+        assertEquals(fix, editor.state.value.effectiveLocation)
+        assertNull(editor.state.value.savedLocation)
+        assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+        assertEquals(EditorLocationReading(LocationPermissionState.APPROXIMATE, 42f, 80),
+            editor.state.value.location.reading)
+        assertTrue(editor.hasUnsavedChanges("", ""))
+        assertNull(dao.note)
+        assertTrue(events.isEmpty())
+        withContext(Dispatchers.Main) { editor.removeLocation() }
+        assertFalse(editor.hasUnsavedChanges("", ""))
+        assertNull(editor.state.value.effectiveLocation)
+        assertNull(editor.state.value.location.reading)
+    }
+
+    @Test
+    fun savedAddressIsRestoredByUndoAndFailedReplacementsPreserveBothDraftAndSavedLocation() = runBlocking {
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        assertEquals(WARSAW, editor.state.value.savedLocation)
+        assertEquals(WARSAW.address, editor.state.value.effectiveLocation?.address)
+        assertNull(editor.state.value.location.reading)
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+        assertEquals(0, locationCalls)
+
+        acquireLocation = { LocationAcquisitionResult.Timeout }
+        acquire(editor)
+        assertEquals(WARSAW, editor.state.value.effectiveLocation)
+        assertEquals(EditorLocationFeedback.TIMEOUT, editor.state.value.location.feedback)
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+        withContext(Dispatchers.Main) { editor.removeLocation() }
+        assertEquals(NoteLocationChange.Removed, editor.state.value.location.change)
+        assertNull(editor.state.value.effectiveLocation)
+        assertTrue(editor.hasUnsavedChanges("Title", "Content"))
+        withContext(Dispatchers.Main) { editor.undoLocationChange() }
+        assertEquals(WARSAW, editor.state.value.effectiveLocation)
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+
+        acquireLocation = { reading() }
+        acquire(editor)
+        assertNull(editor.state.value.effectiveLocation?.address)
+        assertEquals(fix, editor.state.value.effectiveLocation)
+        acquireLocation = { LocationAcquisitionResult.Unavailable }
+        acquire(editor)
+        assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+        assertEquals(EditorLocationFeedback.UNAVAILABLE, editor.state.value.location.feedback)
+        withContext(Dispatchers.Main) { editor.undoLocationChange() }
+        assertEquals(WARSAW, editor.state.value.effectiveLocation)
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+        assertEquals(listOf("list"), events)
+    }
+
+    @Test
+    fun restoringTheCompleteOriginalLocationIsClean() = runBlocking {
+        seedLocatedNote(WARSAW.copy(address = null))
+        val editor = locationEditor(LOCAL_ID)
+        withContext(Dispatchers.Main) { editor.removeLocation() }
+        acquireLocation = { reading(location = WARSAW.copy(address = null)) }
+        acquire(editor)
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertNull(editor.state.value.location.reading)
+        assertFalse(editor.hasUnsavedChanges("Title", "Content"))
+    }
+
+    @Test
+    fun permissionRequestsUseBothGrantsAndCallbacksWaitUntilTheEditorResumes() = runBlocking {
+        permission = LocationPermissionState.NONE
+        val editor = locationEditor()
+        assertEquals(listOf(android.Manifest.permission.ACCESS_COARSE_LOCATION,
+            android.Manifest.permission.ACCESS_FINE_LOCATION), LocationPermissionState.foregroundPermissions().toList())
+        withContext(Dispatchers.Main) {
+            assertFalse(editor.requestLocation(showRationale = true))
+            assertEquals(EditorLocationOperation.RATIONALE, editor.state.value.location.operation)
+            assertTrue(editor.continueLocationPermission())
+            assertFalse(editor.requestLocation())
+            editor.onEditorPaused()
+            editor.onEditorStopped(changingConfigurations = true)
+            permission = LocationPermissionState.APPROXIMATE
+            acquireLocation = { reading(permission = LocationPermissionState.APPROXIMATE) }
+            editor.onLocationPermissionResult()
+            assertEquals(EditorLocationOperation.PERMISSION_RESULT, editor.state.value.location.operation)
+            assertEquals(0, locationCalls)
+            editor.onEditorResumed()
+            editor.onLocationPermissionResult()
+        }
+        awaitLocationIdle(editor)
+        assertEquals(1, locationCalls)
+        assertEquals(fix, editor.state.value.effectiveLocation)
+    }
+
+    @Test
+    fun denialCancellationAndOrphanedCallbacksDoNotStartAcquisition() = runBlocking {
+        permission = LocationPermissionState.NONE
+        val saved = SavedStateHandle()
+        val editor = locationEditor(saved = saved)
+        withContext(Dispatchers.Main) {
+            assertTrue(editor.requestLocation())
+            editor.onLocationPermissionResult()
+            assertEquals(EditorLocationFeedback.PERMISSION_DENIED, editor.state.value.location.feedback)
+            assertTrue(editor.canInteract())
+            assertTrue(editor.requestLocation())
+            editor.cancelLocation()
+            assertFalse(editor.canRequestLocation())
+            permission = LocationPermissionState.PRECISE
+            editor.onLocationPermissionResult()
+            assertTrue(editor.canRequestLocation())
+            assertEquals(EditorLocationFeedback.CANCELLED, editor.state.value.location.feedback)
+            permission = LocationPermissionState.NONE
+            assertTrue(editor.requestLocation())
+        }
+        val restored = locationEditor(saved = saved)
+        assertNotEquals(editor.locationPermissionKey, restored.locationPermissionKey)
+        withContext(Dispatchers.Main) {
+            permission = LocationPermissionState.PRECISE
+            restored.onLocationPermissionResult()
+            assertTrue(restored.canRequestLocation())
+            assertNull(restored.state.value.location.operation)
+        }
+        assertEquals(0, locationCalls)
+    }
+
+    @Test
+    fun acquisitionFailuresPreservePendingRemovalAndAlwaysReleaseTheLock() = runBlocking {
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        withContext(Dispatchers.Main) { editor.removeLocation() }
+        val failures = listOf(
+            LocationAcquisitionResult.PermissionRequired to EditorLocationFeedback.PERMISSION_CHANGED,
+            LocationAcquisitionResult.LocationDisabled to EditorLocationFeedback.DISABLED,
+            LocationAcquisitionResult.PlayServicesUnavailable to EditorLocationFeedback.PLAY_SERVICES,
+            LocationAcquisitionResult.Unavailable to EditorLocationFeedback.UNAVAILABLE,
+            LocationAcquisitionResult.Timeout to EditorLocationFeedback.TIMEOUT,
+            LocationAcquisitionResult.InvalidOrStale to EditorLocationFeedback.INVALID,
+            LocationAcquisitionResult.ProviderFailure to EditorLocationFeedback.FAILED
+        )
+        for ((result, feedback) in failures) {
+            acquireLocation = { result }
+            acquire(editor)
+            assertEquals(feedback, editor.state.value.location.feedback)
+            assertEquals(NoteLocationChange.Removed, editor.state.value.location.change)
+            assertNull(editor.state.value.effectiveLocation)
+            assertTrue(editor.canInteract())
+        }
+        acquireLocation = { throw IllegalStateException("Synthetic failure") }
+        acquire(editor)
+        assertEquals(EditorLocationFeedback.FAILED, editor.state.value.location.feedback)
+        assertEquals(NoteLocationChange.Removed, editor.state.value.location.change)
+        assertTrue(editor.canInteract())
+        assertEquals(listOf("list"), events)
+    }
+
+    @Test
+    fun revocationBeforeDispatchAndDowngradeBeforeDeliveryKeepTheExistingLocation() = runBlocking {
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        withContext(Dispatchers.Main) {
+            assertFalse(editor.requestLocation())
+            permission = LocationPermissionState.NONE
+        }
+        awaitLocationIdle(editor)
+        assertEquals(0, locationCalls)
+        assertEquals(EditorLocationFeedback.PERMISSION_CHANGED, editor.state.value.location.feedback)
+
+        permission = LocationPermissionState.PRECISE
+        val pending = CompletableDeferred<LocationAcquisitionResult>()
+        acquireLocation = { pending.await() }
+        withContext(Dispatchers.Main) { editor.requestLocation() }
+        withContext(Dispatchers.Main) { permission = LocationPermissionState.APPROXIMATE }
+        pending.complete(reading())
+        awaitLocationIdle(editor)
+        assertEquals(1, locationCalls)
+        assertEquals(WARSAW, editor.state.value.effectiveLocation)
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertEquals(EditorLocationFeedback.PERMISSION_CHANGED, editor.state.value.location.feedback)
+    }
+
+    @Test
+    fun cancellationBeforeDispatchAndLateResultsCannotReplaceANewerDraft() = runBlocking {
+        val editor = locationEditor()
+        val callbacks = Channel<Continuation<LocationAcquisitionResult>>(Channel.UNLIMITED)
+        // Deliberately ignore cancellation so obsolete success and failure can still return.
+        acquireLocation = { suspendCoroutine { check(callbacks.trySend(it).isSuccess) } }
+        withContext(Dispatchers.Main) {
+            editor.requestLocation()
+            editor.cancelLocation()
+        }
+        assertEquals(0, locationCalls)
+        assertNull(editor.state.value.location.operation)
+
+        withContext(Dispatchers.Main) {
+            editor.requestLocation()
+            editor.requestLocation()
+        }
+        val lateSuccess = withTimeout(5_000) { callbacks.receive() }
+        withContext(Dispatchers.Main) {
+            editor.cancelLocation()
+            editor.requestLocation()
+        }
+        val lateFailure = withTimeout(5_000) { callbacks.receive() }
+        withContext(Dispatchers.Main) {
+            editor.cancelLocation()
+            editor.requestLocation()
+        }
+        val current = withTimeout(5_000) { callbacks.receive() }
+        current.resume(reading())
+        awaitLocationIdle(editor)
+        lateSuccess.resume(reading(location = NoteLocation(0.0, 0.0)))
+        lateFailure.resume(LocationAcquisitionResult.ProviderFailure)
+        withContext(Dispatchers.Main) {
+            assertEquals(3, locationCalls)
+            assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+            assertNull(editor.state.value.location.feedback)
+            assertNull(editor.state.value.location.operation)
+        }
+    }
+
+    @Test
+    fun backgroundAndViewModelClearCancelTheProviderAndKeepThePreviousIntent() = runBlocking {
+        val editor = locationEditor()
+        acquireLocation = { reading() }
+        acquire(editor)
+        val entered = Channel<Unit>(Channel.UNLIMITED)
+        val cancelled = Channel<Unit>(Channel.UNLIMITED)
+        acquireLocation = {
+            entered.send(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.trySend(Unit)
+            }
+        }
+        withContext(Dispatchers.Main) { editor.requestLocation() }
+        withTimeout(5_000) { entered.receive() }
+        withContext(Dispatchers.Main) {
+            editor.onEditorPaused()
+            editor.onEditorStopped(changingConfigurations = false)
+            editor.onEditorResumed()
+        }
+        withTimeout(5_000) { cancelled.receive() }
+        assertEquals(2, locationCalls)
+        assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+        assertEquals(EditorLocationFeedback.CANCELLED, editor.state.value.location.feedback)
+        withContext(Dispatchers.Main) { editor.requestLocation() }
+        withTimeout(5_000) { entered.receive() }
+        withContext(Dispatchers.Main) { stores.single().clear() }
+        withTimeout(5_000) { cancelled.receive() }
+        assertNull(editor.state.value.location.operation)
+    }
+
+    @Test
+    fun sessionInvalidationDisownsPermissionAndCancelsAcquisitionEvenAfterSameAccountReturns() = runBlocking {
+        permission = LocationPermissionState.NONE
+        val prompt = locationEditor()
+        withContext(Dispatchers.Main) {
+            assertTrue(prompt.requestLocation())
+            signedIn = false
+            assertFalse(prompt.checkSession())
+            signedIn = true
+            permission = LocationPermissionState.PRECISE
+            prompt.onLocationPermissionResult()
+            assertFalse(prompt.canInteract())
+        }
+        assertEquals(0, locationCalls)
+
+        val active = locationEditor()
+        val entered = CompletableDeferred<Unit>()
+        val cancelled = CompletableDeferred<Unit>()
+        acquireLocation = {
+            entered.complete(Unit)
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled.complete(Unit)
+            }
+        }
+        withContext(Dispatchers.Main) { active.requestLocation() }
+        withTimeout(5_000) { entered.await() }
+        withContext(Dispatchers.Main) {
+            signedIn = false
+            assertFalse(active.checkSession())
+            signedIn = true
+            assertNull(active.save("Title", "Content"))
+        }
+        withTimeout(5_000) { cancelled.await() }
+        assertTrue(active.state.value.sessionInvalidated)
+        assertNull(active.state.value.effectiveLocation)
+        assertNull(active.state.value.location.operation)
+    }
+
+    @Test
+    fun permissionAndAcquisitionLockConflictingEditorOperationsUntilCancelled() = runBlocking {
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        val photo = editor.attachments.addPendingAttachment(source, "image/jpeg")
+        fun assertLocked() {
+            assertFalse(editor.canInteract())
+            assertNull(editor.save("Title", "Content"))
+            assertNull(editor.deleteNote())
+            assertNull(editor.beginCapture())
+            assertNull(editor.beginGallerySelection())
+            assertNull(editor.importGalleryImages(emptyList<GalleryImageSource>()))
+            assertNull(editor.removePending(photo.localId))
+            assertNull(editor.markForDeletion("remote"))
+            assertNull(editor.undoDeletion("remote"))
+            assertNull(editor.refreshAttachments())
+            assertNull(editor.approveUploadRetry(photo.localId))
+            assertFalse(editor.beginPhotoViewing("local:${photo.localId}"))
+            editor.removeLocation()
+            assertEquals(WARSAW, editor.state.value.effectiveLocation)
+        }
+        permission = LocationPermissionState.NONE
+        withContext(Dispatchers.Main) {
+            assertTrue(editor.requestLocation())
+            assertLocked()
+            editor.cancelLocation()
+            editor.onLocationPermissionResult()
+            permission = LocationPermissionState.PRECISE
+            editor.requestLocation()
+            assertLocked()
+            editor.cancelLocation()
+            assertTrue(editor.canInteract())
+            assertTrue(editor.beginPhotoViewing("local:${photo.localId}"))
+            assertFalse(editor.canEditLocation())
+            editor.endPhotoViewing()
+            editor.removeLocation()
+        }
+        assertTrue(editor.hasUnsavedChanges("Changed title", "Content"))
+        assertTrue(editor.hasUnsavedChanges("Title", "Content"))
+        assertEquals(listOf("list"), events)
+        assertEquals(0, locationCalls)
+    }
+
+    @Test
+    fun stagedAddIsSentOnCreateAndAttachmentRetryOmitsTheConfirmedLocation() = runBlocking {
+        val saved = SavedStateHandle()
+        val editor = locationEditor(saved = saved)
+        acquireLocation = { reading() }
+        acquire(editor)
+        editor.attachments.addPendingAttachment(source, "image/jpeg")
+        api.uploadFailure = { 413 }
+        assertNull(dao.note)
+        assertTrue(events.isEmpty())
+
+        saveDraft(editor)
+        val json = checkNotNull(api.creationJson).getAsJsonObject("location")
+        assertEquals(fix.latitude, json["latitude"].asDouble, 0.0)
+        assertEquals(fix.longitude, json["longitude"].asDouble, 0.0)
+        assertEquals(setOf("latitude", "longitude"), json.keySet())
+        assertEquals(fix, dao.note?.cachedLocation())
+        assertEquals(REMOTE_ID, saved.get<Long>("remoteId"))
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertNull(editor.state.value.location.reading)
+        assertEquals(1, editor.attachments.state.value.pendingUploads.size)
+
+        api.uploadFailure = null
+        saveDraft(editor)
+        assertEquals(EditorExit.SAVED, editor.state.value.exit)
+        assertFalse(checkNotNull(api.updateJson).has("location"))
+        assertEquals(1, events.count { it == "create" })
+    }
+
+    @Test
+    fun stagedReplacementSurvivesRejectedSaveAndAttachmentRefreshFailure() = runBlocking {
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        acquireLocation = { reading() }
+        acquire(editor)
+        api.updateStatus = 400
+        saveDraft(editor)
+        assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+        assertEquals(WARSAW, dao.note?.cachedLocation())
+        assertFalse(checkNotNull(api.updateJson).getAsJsonObject("location").has("address"))
+
+        editor.attachments.addPendingAttachment(source, "image/jpeg")
+        api.updateStatus = null
+        api.refreshStatus = 503
+        saveDraft(editor)
+        assertEquals(EditorNotice.CACHE_REFRESH, editor.state.value.notice)
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertEquals(fix, editor.state.value.savedLocation)
+        assertEquals(fix, dao.note?.cachedLocation())
+        saveDraft(editor)
+        assertFalse(checkNotNull(api.updateJson).has("location"))
+    }
+
+    @Test
+    fun confirmedReplacementSurvivesMissingOrMalformedAttachmentRefreshLocation() = runBlocking {
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        acquireLocation = { reading() }
+        acquire(editor)
+        editor.attachments.addPendingAttachment(source, "image/jpeg")
+        editor.attachments.addPendingAttachment(source, "image/jpeg")
+        api.uploadFailure = { if (it == 2) 413 else null }
+        api.refreshLocation = { null }
+
+        saveDraft(editor)
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertEquals(fix, editor.state.value.savedLocation)
+        assertEquals(fix, dao.note?.cachedLocation())
+        assertEquals(1, editor.attachments.state.value.pendingUploads.size)
+
+        api.uploadFailure = null
+        api.refreshLocation = { JsonParser.parseString("""{"latitude":0}""") }
+        saveDraft(editor)
+        assertFalse(checkNotNull(api.updateJson).has("location"))
+        assertEquals(fix, dao.note?.cachedLocation())
+        assertEquals(EditorExit.SAVED, editor.state.value.exit)
+    }
+
+    @Test
+    fun confirmedRemovalSurvivesDeleteFailureAndMalformedRefresh() = runBlocking {
+        seedLocatedNote()
+        val photo = ApiPhoto("remote-photo", REMOTE_ID, "image/jpeg", 0, api.updatedAt)
+        api.photos = listOf(photo)
+        val editor = locationEditor(LOCAL_ID)
+        withContext(Dispatchers.Main) {
+            editor.removeLocation()
+            checkNotNull(editor.markForDeletion(photo.id)).join()
+        }
+        api.deletionStatus = 503
+        saveDraft(editor)
+        assertEquals(JsonNull.INSTANCE, checkNotNull(api.updateJson)["location"])
+        assertNull(dao.note?.cachedLocation())
+        assertEquals(NoteLocationChange.Unchanged, editor.state.value.location.change)
+        assertEquals(setOf(photo.id), editor.attachments.state.value.pendingDeletions)
+
+        api.deletionStatus = null
+        api.refreshLocation = { JsonParser.parseString("""{"latitude":0}""") }
+        saveDraft(editor)
+        assertFalse(checkNotNull(api.updateJson).has("location"))
+        assertNull(dao.note?.cachedLocation())
+        assertEquals(EditorExit.SAVED, editor.state.value.exit)
+    }
+
+    @Test
+    fun missingOrMalformedMutationResponseDoesNotConfirmTheCachedLocation() = runBlocking {
+        seedLocatedNote()
+        val editor = locationEditor(LOCAL_ID)
+        acquireLocation = { reading() }
+        acquire(editor)
+        api.updateLocation = { null }
+        saveDraft(editor)
+        assertEquals(WARSAW, dao.note?.cachedLocation())
+        assertEquals(WARSAW, editor.state.value.savedLocation)
+        assertEquals(fix, editor.state.value.effectiveLocation)
+        assertTrue(editor.state.value.location.unconfirmedSave)
+        assertNull(editor.state.value.exit)
+
+        api.updateLocation = { JsonParser.parseString("""{"latitude":0}""") }
+        saveDraft(editor)
+        assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+        assertTrue(editor.state.value.location.unconfirmedSave)
+        assertEquals(WARSAW, dao.note?.cachedLocation())
+        api.updateLocation = { it }
+        saveDraft(editor)
+        assertEquals(fix, dao.note?.cachedLocation())
+        assertFalse(editor.state.value.location.unconfirmedSave)
+        assertEquals(EditorExit.SAVED, editor.state.value.exit)
+    }
+
+    @Test
+    fun stagedLocationDoesNotUnlockAnAmbiguousCreationOrReplayItsPost() = runBlocking {
+        val editor = locationEditor()
+        acquireLocation = { reading() }
+        acquire(editor)
+        api.loseCreateResponse = true
+        saveDraft(editor)
+        assertTrue(editor.state.value.creationUncertain)
+        assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+        withContext(Dispatchers.Main) {
+            assertFalse(editor.canEditLocation())
+            assertFalse(editor.requestLocation())
+            editor.removeLocation()
+            editor.undoLocationChange()
+        }
+        saveDraft(editor)
+        assertEquals(NoteLocationChange.Replaced(fix), editor.state.value.location.change)
+        assertEquals(1, locationCalls)
+        assertEquals(listOf("create"), events)
+        assertNull(dao.note)
+    }
+
+    private fun seedLocatedNote(location: NoteLocation = WARSAW) {
+        dao.note = Note(LOCAL_ID, "Title", "Content", remoteId = REMOTE_ID, ownerEmail = OWNER).withLocation(location)
+        api.serverLocation = Gson().toJsonTree(location)
+    }
+
+    private suspend fun locationEditor(
+        initialLocalId: Long? = null,
+        saved: SavedStateHandle = SavedStateHandle()
+    ): NoteEditorViewModel = editor(saved, initialLocalId).also {
+        withContext(Dispatchers.Main) { it.onEditorResumed() }
+    }
+
+    private fun reading(
+        location: NoteLocation = fix,
+        permission: LocationPermissionState = LocationPermissionState.PRECISE
+    ) = LocationAcquisitionResult.Success(location, 42f, 80, permission)
+
+    private suspend fun acquire(editor: NoteEditorViewModel) {
+        withContext(Dispatchers.Main) { assertFalse(editor.requestLocation()) }
+        awaitLocationIdle(editor)
+    }
+
+    private suspend fun awaitLocationIdle(editor: NoteEditorViewModel) {
+        withTimeout(5_000) { editor.state.first { it.location.operation == null } }
+    }
+
+    private suspend fun saveDraft(editor: NoteEditorViewModel) {
+        withTimeout(5_000) {
+            withContext(Dispatchers.Main) { checkNotNull(editor.save("Title", "Content")) }.join()
+        }
+    }
+
     private fun gallerySource(name: String, open: () -> InputStream?) =
         GalleryImageSource(Uri.parse("content://synthetic.gallery/$name"), open)
 
@@ -733,7 +1274,13 @@ class NoteEditorViewModelTest {
         override fun <T : ViewModel> create(modelClass: Class<T>): T = checkNotNull(modelClass.cast(
             NoteEditorViewModel(
                 saved, dao, cache, OWNER, initialLocalId, { if (signedIn) "Bearer synthetic" else null },
-                NoteAttachmentViewModel(api, cache, OWNER), api
+                NoteAttachmentViewModel(api, cache, OWNER), api,
+                EditorLocationAccess(object : DeviceLocationProvider {
+                    override suspend fun acquire(): LocationAcquisitionResult {
+                        locationCalls++
+                        return acquireLocation()
+                    }
+                }, { permission })
             )
         ))
     }
@@ -782,6 +1329,11 @@ private class EditorApi(private val events: MutableList<String>) : ApiService by
     var serverLocation: JsonElement? = null
     var creationJson: JsonObject? = null
     var lastUpdate: NoteRequest? = null
+    var updateJson: JsonObject? = null
+    var updateLocation: (JsonElement?) -> JsonElement? = { it }
+    var refreshLocation: (JsonElement?) -> JsonElement? = { it }
+    var refreshStatus: Int? = null
+    var deletionStatus: Int? = null
     var uploadFailure: (suspend (Int) -> Int?)? = null
     var listStatus: Int? = null
     var photos: List<ApiPhoto> = emptyList()
@@ -807,20 +1359,21 @@ private class EditorApi(private val events: MutableList<String>) : ApiService by
         assertEquals(REMOTE_ID, id)
         events += "update"
         lastUpdate = request
+        updateJson = JsonParser.parseString(Gson().toJson(request)).asJsonObject
         updateStatus?.let { return errorResponse(it) }
         when (val change = request.location) {
             NoteLocationChange.Unchanged -> Unit
             NoteLocationChange.Removed -> serverLocation = JsonNull.INSTANCE
             is NoteLocationChange.Replaced -> serverLocation = Gson().toJsonTree(change.location)
         }
-        return Response.success(note())
+        return Response.success(note(updateLocation(serverLocation)))
     }
 
     override suspend fun getNote(token: String, id: Long): Response<NoteResponse> {
         assertEquals(REMOTE_ID, id)
         events += "get-note"
         updatedAt = "2026-12-11T00:00:00.000Z"
-        return Response.success(note())
+        return refreshStatus?.let { errorResponse(it) } ?: Response.success(note(refreshLocation(serverLocation)))
     }
 
     override suspend fun getNotePhotos(token: String, id: Long): Response<PhotosResponse> {
@@ -848,9 +1401,17 @@ private class EditorApi(private val events: MutableList<String>) : ApiService by
         return Response.success(checkNotNull(thumbnail))
     }
 
-    private fun note() = NoteResponse(note = ApiNote(
+    override suspend fun deleteNoteAttachment(token: String, id: Long, photoId: String): Response<MessageResponse> {
+        assertEquals(REMOTE_ID, id)
+        events += "delete-photo"
+        deletionStatus?.let { return errorResponse(it) }
+        photos = photos.filterNot { it.id == photoId }
+        return Response.success(MessageResponse("Deleted"))
+    }
+
+    private fun note(location: JsonElement? = serverLocation) = NoteResponse(note = ApiNote(
         id = REMOTE_ID, title = "Title", content = "Content", createdAt = "2026-12-10T00:00:00.000Z",
-        updatedAt = updatedAt, location = serverLocation
+        updatedAt = updatedAt, location = location
     ))
 
     private fun <T> errorResponse(status: Int): Response<T> =

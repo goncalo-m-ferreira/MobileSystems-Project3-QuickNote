@@ -7,8 +7,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.google.gson.Gson
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
@@ -32,7 +34,11 @@ import pt.goncalomferreira.quicknote.attachments.prepareCameraPhoto
 import pt.goncalomferreira.quicknote.attachments.prepareGalleryPhoto
 import pt.goncalomferreira.quicknote.attachments.viewerSources
 import pt.goncalomferreira.quicknote.data.NoteDao
+import pt.goncalomferreira.quicknote.location.DeviceLocationProvider
+import pt.goncalomferreira.quicknote.location.LocationAcquisitionResult
+import pt.goncalomferreira.quicknote.location.LocationPermissionState
 import pt.goncalomferreira.quicknote.model.Note
+import pt.goncalomferreira.quicknote.model.cachedLocation
 import pt.goncalomferreira.quicknote.model.NoteLocationChange
 import pt.goncalomferreira.quicknote.network.ApiClient
 import pt.goncalomferreira.quicknote.network.ApiNote
@@ -51,6 +57,32 @@ internal enum class EditorNotice {
 
 internal enum class EditorExit { SAVED, DELETED, MISSING }
 
+internal enum class EditorLocationOperation { RATIONALE, PERMISSION, PERMISSION_RESULT, ACQUIRING }
+
+internal enum class EditorLocationFeedback {
+    PERMISSION_DENIED, PERMISSION_CHANGED, DISABLED, PLAY_SERVICES, UNAVAILABLE, TIMEOUT, INVALID, FAILED, CANCELLED
+}
+
+internal data class EditorLocationReading(
+    val permission: LocationPermissionState,
+    val accuracyMetres: Float?,
+    val ageMillis: Long
+)
+
+internal data class EditorLocationDraft(
+    val change: NoteLocationChange = NoteLocationChange.Unchanged,
+    val reading: EditorLocationReading? = null,
+    val operation: EditorLocationOperation? = null,
+    val feedback: EditorLocationFeedback? = null,
+    val unconfirmedSave: Boolean = false,
+    val permissionCallbackPending: Boolean = false
+)
+
+internal data class EditorLocationAccess(
+    val provider: DeviceLocationProvider,
+    val permission: () -> LocationPermissionState
+)
+
 internal data class NoteEditorState(
     val note: Note? = null,
     val ready: Boolean = false,
@@ -63,8 +95,17 @@ internal data class NoteEditorState(
     val exit: EditorExit? = null,
     val galleryImportResult: GalleryImportResult? = null,
     val galleryPickerMode: GalleryPickerMode? = null,
-    val galleryImporting: Boolean = false
+    val galleryImporting: Boolean = false,
+    val location: EditorLocationDraft = EditorLocationDraft(),
+    val sessionInvalidated: Boolean = false
 ) {
+    val savedLocation get() = note?.cachedLocation()
+    val effectiveLocation get() = when (val change = location.change) {
+        NoteLocationChange.Unchanged -> savedLocation
+        NoteLocationChange.Removed -> null
+        is NoteLocationChange.Replaced -> change.location
+    }
+
     fun hasUnsavedText(title: String, content: String): Boolean =
         title.trim() != note?.title.orEmpty().trim() || content.trim() != note?.content.orEmpty().trim()
 }
@@ -77,7 +118,9 @@ internal class NoteEditorViewModel(
     initialLocalId: Long?,
     private val tokenForOwner: () -> String?,
     val attachments: NoteAttachmentViewModel,
-    private val api: ApiService = ApiClient.apiService
+    private val api: ApiService = ApiClient.apiService,
+    private val locationAccess: EditorLocationAccess? = null,
+    observeSession: ((() -> Unit) -> (() -> Unit))? = null
 ) : ViewModel() {
     private val captureDir = File(cacheDir, "note-camera")
     private val mutableState = MutableStateFlow(NoteEditorState(
@@ -86,7 +129,13 @@ internal class NoteEditorViewModel(
         creationUncertain = saved["creationUncertain"] ?: false
     ))
     val state = mutableState.asStateFlow()
+    // Keep the registry key across configuration changes, and use a fresh key after process death.
+    val locationPermissionKey = "location-permission:${UUID.randomUUID()}"
     private var galleryResultReceived = false
+    private val editorResumed = MutableStateFlow(false)
+    private var locationJob: Job? = null
+    private var locationGeneration = 0L
+    private val stopObservingSession = observeSession?.invoke(::checkSession)
     var isViewingPhoto = false
         private set
 
@@ -120,13 +169,218 @@ internal class NoteEditorViewModel(
 
     fun belongsToAccount(account: String): Boolean = account == ownerEmail
 
-    fun beginPhotoViewing(key: String): Boolean {
-        val note = state.value
-        val photos = attachments.state.value
-        if (!note.ready || note.busy || note.capturePending || note.galleryPickerMode != null ||
-            note.exit != null || photos.isBusy || tokenForOwner() == null || isViewingPhoto ||
-            photos.viewerSources().none { it.key == key }
+    fun checkSession(): Boolean {
+        if (state.value.sessionInvalidated) return false
+        if (tokenForOwner() != null) return true
+        cancelLocation(showFeedback = false)
+        mutableState.value = state.value.copy(note = null, location = EditorLocationDraft(), sessionInvalidated = true)
+        return false
+    }
+
+    fun canInteract(): Boolean =
+        state.value.ready && !operationsLocked() && tokenForOwner() != null
+
+    fun canEditLocation(): Boolean = locationAccess != null && canInteract() && !state.value.creationUncertain
+
+    fun canRequestLocation(): Boolean =
+        canEditLocation() && !state.value.location.permissionCallbackPending
+
+    fun onEditorResumed() {
+        if (!checkSession()) return
+        editorResumed.value = true
+        if (state.value.location.operation == EditorLocationOperation.PERMISSION_RESULT) completeLocationPermission()
+    }
+
+    fun onEditorPaused() {
+        editorResumed.value = false
+    }
+
+    fun onEditorStopped(changingConfigurations: Boolean) {
+        if (!changingConfigurations && state.value.location.operation == EditorLocationOperation.ACQUIRING) {
+            cancelLocation()
+        }
+    }
+
+    /** Returns true only when this explicit action owns a new permission launcher invocation. */
+    fun requestLocation(showRationale: Boolean = false): Boolean {
+        val access = locationAccess ?: return false
+        if (!editorResumed.value || !checkSession() || !canRequestLocation()) return false
+        updateLocation(state.value.location.copy(feedback = null))
+        if (access.permission() != LocationPermissionState.NONE) {
+            startLocationAcquisition(access)
+            return false
+        }
+        if (showRationale) {
+            updateLocation(state.value.location.copy(operation = EditorLocationOperation.RATIONALE))
+            return false
+        }
+        return beginLocationPermission()
+    }
+
+    fun continueLocationPermission(): Boolean {
+        if (!editorResumed.value || !checkSession() ||
+            state.value.location.operation != EditorLocationOperation.RATIONALE
         ) return false
+        val access = checkNotNull(locationAccess)
+        if (access.permission() != LocationPermissionState.NONE) {
+            startLocationAcquisition(access)
+            return false
+        }
+        return beginLocationPermission()
+    }
+
+    private fun beginLocationPermission(): Boolean {
+        updateLocation(state.value.location.copy(
+            operation = EditorLocationOperation.PERMISSION, permissionCallbackPending = true
+        ))
+        return true
+    }
+
+    fun onLocationPermissionResult() {
+        if (!checkSession()) return
+        val draft = state.value.location
+        if (!draft.permissionCallbackPending) return
+        val operation = if (draft.operation == EditorLocationOperation.PERMISSION) {
+            EditorLocationOperation.PERMISSION_RESULT
+        } else draft.operation
+        updateLocation(draft.copy(operation = operation, permissionCallbackPending = false))
+        if (operation == EditorLocationOperation.PERMISSION_RESULT && editorResumed.value) completeLocationPermission()
+    }
+
+    fun onLocationPermissionLaunchFailed() {
+        val draft = state.value.location
+        if (!draft.permissionCallbackPending) return
+        updateLocation(draft.copy(
+            operation = null, feedback = EditorLocationFeedback.PERMISSION_DENIED, permissionCallbackPending = false
+        ))
+    }
+
+    private fun completeLocationPermission() {
+        if (!checkSession()) return
+        val access = checkNotNull(locationAccess)
+        if (access.permission() == LocationPermissionState.NONE) {
+            updateLocation(state.value.location.copy(operation = null, feedback = EditorLocationFeedback.PERMISSION_DENIED))
+        } else {
+            startLocationAcquisition(access)
+        }
+    }
+
+    private fun startLocationAcquisition(access: EditorLocationAccess) {
+        if (!editorResumed.value || !checkSession() || operationsLocked(ignoreLocation = true) ||
+            state.value.creationUncertain
+        ) {
+            cancelLocation(showFeedback = false)
+            return
+        }
+        val generation = ++locationGeneration
+        val job = viewModelScope.launch(Dispatchers.Main, start = CoroutineStart.LAZY) {
+            try {
+                editorResumed.first { it }
+                ensureActive()
+                if (generation != locationGeneration || !checkSession()) return@launch
+                val granted = access.permission()
+                val result = if (granted == LocationPermissionState.NONE) {
+                    LocationAcquisitionResult.PermissionRequired
+                } else {
+                    try {
+                        access.provider.acquire()
+                    } catch (error: CancellationException) {
+                        throw error
+                    } catch (_: SecurityException) {
+                        LocationAcquisitionResult.PermissionRequired
+                    } catch (_: Exception) {
+                        LocationAcquisitionResult.ProviderFailure
+                    }
+                }
+                // A result received during recreation can only be applied once the editor is foreground again.
+                editorResumed.first { it }
+                val current = access.permission()
+                ensureActive()
+                if (generation != locationGeneration || !checkSession()) return@launch
+                applyLocationResult(result, granted, current)
+            } finally {
+                if (generation == locationGeneration) {
+                    locationJob = null
+                    val draft = state.value.location
+                    if (draft.operation == EditorLocationOperation.ACQUIRING) {
+                        updateLocation(draft.copy(operation = null, feedback = EditorLocationFeedback.CANCELLED))
+                    }
+                }
+            }
+        }
+        locationJob = job
+        updateLocation(state.value.location.copy(operation = EditorLocationOperation.ACQUIRING, feedback = null))
+        job.start()
+    }
+
+    private fun applyLocationResult(
+        result: LocationAcquisitionResult,
+        granted: LocationPermissionState,
+        current: LocationPermissionState
+    ) {
+        if (result is LocationAcquisitionResult.Success && granted != LocationPermissionState.NONE &&
+            result.permission == granted && current == granted
+        ) {
+            val location = result.location.copy(address = null)
+            val change = if (location == state.value.savedLocation) NoteLocationChange.Unchanged
+            else NoteLocationChange.Replaced(location)
+            updateLocation(EditorLocationDraft(
+                change = change,
+                reading = if (change is NoteLocationChange.Replaced) EditorLocationReading(
+                    result.permission, result.accuracyMetres?.takeIf { it.isFinite() && it >= 0f }, result.ageMillis
+                ) else null
+            ))
+            return
+        }
+        val feedback = when (result) {
+            is LocationAcquisitionResult.Success, LocationAcquisitionResult.PermissionRequired ->
+                EditorLocationFeedback.PERMISSION_CHANGED
+            LocationAcquisitionResult.LocationDisabled -> EditorLocationFeedback.DISABLED
+            LocationAcquisitionResult.PlayServicesUnavailable -> EditorLocationFeedback.PLAY_SERVICES
+            LocationAcquisitionResult.Unavailable -> EditorLocationFeedback.UNAVAILABLE
+            LocationAcquisitionResult.Timeout -> EditorLocationFeedback.TIMEOUT
+            LocationAcquisitionResult.InvalidOrStale -> EditorLocationFeedback.INVALID
+            LocationAcquisitionResult.ProviderFailure -> EditorLocationFeedback.FAILED
+        }
+        updateLocation(state.value.location.copy(operation = null, feedback = feedback))
+    }
+
+    fun cancelLocation(showFeedback: Boolean = true) {
+        val draft = state.value.location
+        if (draft.operation == null) return
+        ++locationGeneration
+        val cancelled = locationJob
+        locationJob = null
+        updateLocation(draft.copy(
+            operation = null, feedback = if (showFeedback) EditorLocationFeedback.CANCELLED else null
+        ))
+        cancelled?.cancel()
+    }
+
+    fun removeLocation() {
+        if (!canEditLocation() || state.value.effectiveLocation == null) return
+        setLocationChange(if (state.value.savedLocation == null) {
+            NoteLocationChange.Unchanged
+        } else NoteLocationChange.Removed)
+    }
+
+    fun undoLocationChange() {
+        if (canEditLocation()) setLocationChange(NoteLocationChange.Unchanged)
+    }
+
+    private fun setLocationChange(change: NoteLocationChange) {
+        updateLocation(EditorLocationDraft(
+            change = change, permissionCallbackPending = state.value.location.permissionCallbackPending
+        ))
+    }
+
+    private fun updateLocation(draft: EditorLocationDraft) {
+        mutableState.value = state.value.copy(location = draft)
+    }
+
+    fun beginPhotoViewing(key: String): Boolean {
+        val photos = attachments.state.value
+        if (!canInteract() || photos.viewerSources().none { it.key == key }) return false
         isViewingPhoto = true
         return true
     }
@@ -150,11 +404,8 @@ internal class NoteEditorViewModel(
     }
 
     fun canAddAttachment(): Boolean {
-        val current = state.value
-        val photos = attachments.state.value
-        return !isViewingPhoto && canStageAttachments() && tokenForOwner() != null && !current.busy && !photos.isBusy &&
-            !current.capturePending && current.galleryPickerMode == null && current.exit == null &&
-            photos.effectiveCount < 10 && !hasUncertainUpload()
+        return canInteract() && canStageAttachments() &&
+            attachments.state.value.effectiveCount < 10 && !hasUncertainUpload()
     }
 
     private fun hasUncertainUpload(): Boolean =
@@ -369,7 +620,7 @@ internal class NoteEditorViewModel(
     fun save(
         title: String,
         content: String,
-        location: NoteLocationChange = NoteLocationChange.Unchanged
+        location: NoteLocationChange = state.value.location.change
     ) = runOperation {
         if (!state.value.ready) return@runOperation
         val token = requireToken() ?: return@runOperation
@@ -404,11 +655,12 @@ internal class NoteEditorViewModel(
                 return@runOperation
             }
         }
+        if (!checkSession()) return@runOperation
         val remoteId = checkNotNull(apiNote.id)
         recordRemoteId(remoteId)
-        persistNote(apiNote)
+        if (!persistNote(apiNote, location)) return@runOperation
         if (!hasPendingAttachments()) {
-            finish(EditorExit.SAVED)
+            if (!state.value.location.unconfirmedSave) finish(EditorExit.SAVED)
             return@runOperation
         }
 
@@ -417,7 +669,7 @@ internal class NoteEditorViewModel(
         if (result.uploaded > 0 || result.deleted > 0 || result.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD) {
             if (!refreshSavedNote(token, remoteId)) return@runOperation
         }
-        if (result.isComplete) finish(EditorExit.SAVED)
+        if (result.isComplete && !state.value.location.unconfirmedSave) finish(EditorExit.SAVED)
     }
 
     private suspend fun createNote(token: String, request: NoteRequest): ApiNote? {
@@ -445,13 +697,30 @@ internal class NoteEditorViewModel(
         attachments.bindRemoteNote(id)
     }
 
-    private suspend fun persistNote(apiNote: ApiNote) {
+    private suspend fun persistNote(
+        apiNote: ApiNote,
+        submittedLocation: NoteLocationChange = NoteLocationChange.Unchanged
+    ): Boolean {
+        if (!checkSession()) return false
+        val authoritative = ApiNoteMapper.locationChange(apiNote) != NoteLocationChange.Unchanged
         val record = checkNotNull(ApiNoteMapper.toEntity(apiNote, ownerEmail))
-        val stored = dao.storeRemoteNote(
-            record, preserveLocation = ApiNoteMapper.locationChange(apiNote) == NoteLocationChange.Unchanged
-        )
+        val stored = dao.storeRemoteNote(record, preserveLocation = !authoritative)
+        if (!checkSession()) return false
+        val draft = state.value.location
+        val reconciled = when {
+            authoritative -> EditorLocationDraft()
+            submittedLocation != NoteLocationChange.Unchanged -> draft.copy(
+                change = submittedLocation,
+                reading = draft.reading.takeIf { draft.change == submittedLocation },
+                unconfirmedSave = true
+            )
+            else -> draft
+        }
         saved["localId"] = stored.id
-        mutableState.value = state.value.copy(note = stored)
+        mutableState.value = state.value.copy(
+            note = stored, location = reconciled.copy(permissionCallbackPending = draft.permissionCallbackPending)
+        )
+        return true
     }
 
     private suspend fun refreshSavedNote(token: String, remoteId: Long): Boolean {
@@ -459,8 +728,7 @@ internal class NoteEditorViewModel(
             val response = api.getNote(token, remoteId)
             val note = response.body()?.note
             if (response.isSuccessful && note?.id == remoteId) {
-                persistNote(note)
-                return true
+                return persistNote(note)
             }
             if (response.code() == 401 || response.code() == 403 || response.code() == 404) {
                 showNotice(httpNotice(response.code()))
@@ -491,13 +759,20 @@ internal class NoteEditorViewModel(
         }
     }
 
+    private fun operationsLocked(
+        allowExternalSelection: Boolean = false,
+        ignoreLocation: Boolean = false
+    ): Boolean {
+        val current = state.value
+        return isViewingPhoto || current.busy || current.exit != null || current.sessionInvalidated ||
+            attachments.state.value.isBusy || (!ignoreLocation && current.location.operation != null) ||
+            (!allowExternalSelection && (current.capturePending || current.galleryPickerMode != null))
+    }
+
     private fun runOperation(
         allowExternalSelection: Boolean = false,
         block: suspend () -> Unit
-    ) = if (isViewingPhoto || state.value.busy || (!allowExternalSelection &&
-        (state.value.capturePending || state.value.galleryPickerMode != null)) ||
-        state.value.exit != null || attachments.state.value.isBusy
-    ) null else {
+    ) = if (operationsLocked(allowExternalSelection)) null else {
         mutableState.value = state.value.copy(busy = true, notice = null, galleryImportResult = null)
         viewModelScope.launch {
             try {
@@ -526,7 +801,13 @@ internal class NoteEditorViewModel(
         it.pendingUploads.isNotEmpty() || it.pendingDeletions.isNotEmpty()
     }
 
-    private fun requireToken(): String? = tokenForOwner().also {
+    fun hasUnsavedChanges(title: String, content: String): Boolean {
+        val current = state.value
+        return current.hasUnsavedText(title, content) || hasPendingAttachments() ||
+            current.creationUncertain || current.location.change != NoteLocationChange.Unchanged
+    }
+
+    private fun requireToken(): String? = tokenForOwner().takeUnless { state.value.sessionInvalidated }.also {
         if (it == null) showNotice(EditorNotice.AUTHENTICATION)
     }
 
@@ -569,6 +850,8 @@ internal class NoteEditorViewModel(
     }
 
     override fun onCleared() {
+        stopObservingSession?.invoke()
+        cancelLocation(showFeedback = false)
         captureFile()?.delete()
         super.onCleared()
     }

@@ -140,7 +140,7 @@
     <string name="attachment_retry_title">Retry this upload?</string>
     <string name="attachment_retry_confirmation">The server may already have saved this photo. Retrying may create a duplicate. Confirm to allow another attempt when you next save the note.</string>
     <string name="attachment_discard_title">Leave and discard pending changes?</string>
-    <string name="attachment_discard_confirmation">Unsaved text and pending attachment changes will be discarded. Changes already saved on the server will remain.</string>
+    <string name="attachment_discard_confirmation">Unsaved changes will be discarded. Changes already saved on the server will remain.</string>
     <string name="attachment_capacity_reached">Maximum of 10 photos reached.</string>
     <string name="attachment_discard">Discard and leave</string>
     <string name="attachment_sign_in">Your session needs attention. Sign in again to continue.</string>
@@ -177,4 +177,34 @@
     <string name="photo_viewer_invalid_error">This photo could not be decoded.</string>
     <string name="photo_viewer_auth_error">Your session has expired. Sign in again to view this photo.</string>
     <string name="photo_viewer_download_error">Could not load this photo. Check your connection and try again.</string>
+
+    <string name="location_heading">Location</string>
+    <string name="location_empty">No location attached.</string>
+    <string name="location_add">Add location</string>
+    <string name="location_replace">Replace location</string>
+    <string name="location_remove">Remove location</string>
+    <string name="location_undo">Undo location change</string>
+    <string name="location_cancel_request">Cancel location request</string>
+    <string name="location_continue">Continue</string>
+    <string name="location_settings">App settings</string>
+    <string name="location_coordinates">Latitude %1$.3f°, longitude %2$.3f°</string>
+    <string name="location_coordinates_approximate">Latitude %1$.2f°, longitude %2$.2f°</string>
+    <string name="location_approximate">Approximate location</string>
+    <string name="location_accuracy">Reported accuracy: %1$.0f m</string>
+    <string name="location_pending_save">Location change pending Save.</string>
+    <string name="location_pending_removal">The location will be removed when you save.</string>
+    <string name="location_acquiring">Getting your current location…</string>
+    <string name="location_waiting_permission">Waiting for location permission…</string>
+    <string name="location_permission_rationale">Allow location access to attach your current location to this note. Approximate access is enough.</string>
+    <string name="location_permission_denied">Location access was denied. You can still edit and save your note.</string>
+    <string name="location_permission_changed">Location access changed or is unavailable. Try again when access is allowed.</string>
+    <string name="location_services_disabled">Device location is turned off.</string>
+    <string name="location_play_services_unavailable">Google Play services is unavailable.</string>
+    <string name="location_unavailable">A current location could not be found.</string>
+    <string name="location_timeout">Getting a location took too long. Try again.</string>
+    <string name="location_invalid">The device returned an invalid or out-of-date location. Try again.</string>
+    <string name="location_failed">Could not get your location. Try again.</string>
+    <string name="location_cancelled">Location request cancelled.</string>
+    <string name="location_retained">%1$s Your previous location was kept.</string>
+    <string name="location_save_unconfirmed">The note was saved, but the server did not confirm the location. The location change is still pending.</string>
 </resources>

@@ -38,9 +38,9 @@ Room version 3 adds nullable REAL `latitude`, REAL `longitude` and TEXT `locatio
 
 Both list sync and individual persistence merge unknown locations with the owner-scoped cached row inside a Room transaction. The bulk replacement preserves matching local IDs. Confirmed server responses supply saved locations, and cached rows remain available across restarts and offline reads. Rejected saves leave the stored row intact.
 
-`NoteEditorViewModel.save()` accepts the location change as an optional final argument. Existing editor calls omit it. Location is persisted with the authoritative note response before photo synchronisation. A partial attachment failure keeps the confirmed note data, and a response from the post-attachment refresh is mapped under the same cache rules.
+`NoteEditorViewModel.save()` accepts an optional final location argument for direct callers. The editor uses the staged change by default. Location is persisted with the authoritative note response before photo synchronisation. A partial attachment failure keeps the confirmed note data, and a response from the post-attachment refresh is mapped under the same cache rules.
 
-## Verification
+## Data integration verification
 
 Run the following on Windows with a clean API 35 emulator selected. Set `ANDROID_SERIAL` to that emulator's serial.
 
@@ -56,7 +56,7 @@ Tests use synthetic data, temporary SQLite files and intercepted or fake HTTP re
 
 ## Device location provider
 
-`DeviceLocationProvider.acquire()` returns one result per explicit call. The fused implementation uses the application context and Google Play services Location `21.4.0`, resolved on both debug classpaths. It checks foreground permission, device location settings and Play services availability before dispatching `getCurrentLocation()`. The provider supports the app's Android API 24 minimum. The manifest declares foreground coarse and fine location. When the editor is ready to request permission, it can use `LocationPermissionState.foregroundPermissions()` in a single AndroidX permission request and re-read the resulting grant. On Android 12 and later, users can grant approximate access even when both permissions are requested. See the [Play services setup guide](https://developers.google.com/android/guides/setup) and [Android runtime location permissions](https://developer.android.com/develop/sensors-and-location/location/permissions/runtime).
+`DeviceLocationProvider.acquire()` returns one result per explicit call. The fused implementation uses the application context and Google Play services Location `21.4.0`, resolved on both debug classpaths. It checks foreground permission, device location settings and Play services availability before dispatching `getCurrentLocation()`. The provider supports the app's Android API 24 minimum. The manifest declares foreground coarse and fine location. The editor uses `LocationPermissionState.foregroundPermissions()` in a single AndroidX permission request and re-reads the resulting grant. On Android 12 and later, users can grant approximate access even when both permissions are requested. See the [Play services setup guide](https://developers.google.com/android/guides/setup) and [Android runtime location permissions](https://developer.android.com/develop/sensors-and-location/location/permissions/runtime).
 
 | Setting | Policy |
 | --- | --- |
@@ -71,9 +71,9 @@ The fused API can satisfy the request with a recent cached fix. The provider ind
 
 Results distinguish success, permission required or changed, disabled location, unavailable Play services, unavailable fix, timeout, invalid or stale fix, and unexpected provider failure. A null result from Play services is unavailable. The coroutine's own deadline returns timeout, while caller cancellation propagates. Each request owns its cancellation token. Cancellation and timeout cancel it, and callback completion is guarded so a late callback cannot deliver coordinates. Permission is checked again after acquisition. A changed grant, including a downgrade to approximate, requires a new explicit request. Android can also restart the app process after that downgrade, so a restored editor must re-read the current permission.
 
-The provider keeps acquisition in memory. The editor will own the request and its cancellation. It should prevent duplicate launches, cancel when the editing session ends or the account changes, and verify the current account and session before accepting any result. Preserve the existing saved or pending location if acquisition fails. Track a permission request across recreation to avoid launching duplicate dialogs. Persist a location only through the existing note save flow when the user confirms the edit.
+The provider keeps acquisition in memory. The editor owns the request, its cancellation and the decision to stage a fix.
 
-Physical-device acquisition and emulator location simulation will be verified after editor integration. Automated tests use controlled Google Tasks and synthetic monotonic timestamps.
+Provider tests use controlled Google Tasks and synthetic monotonic timestamps. The manual editor checklist includes physical-device acquisition and emulator location simulation.
 
 ### Provider verification
 
@@ -86,6 +86,39 @@ gradlew.bat :app:dependencyInsight --dependency play-services-location --configu
 gradlew.bat :app:dependencyInsight --dependency play-services-location --configuration debugRuntimeClasspath
 ```
 
-## Next implementation task
+## Note editor
 
-Connect the three location intentions and the provider to staged editor state, acquisition controls and discard behaviour. Launch foreground permission requests only from an explicit user action. Test the eventual UI against synthetic locations and isolated responses.
+The note editor loads the saved location from the owner-scoped note. Its retained ViewModel keeps one optional `NoteLocationChange` and derives the displayed location from that change and the saved note. Add and Replace stage a validated device fix with no address. Remove stages an explicit removal for a saved location, or clears an unsaved addition on a note that started without a location. Undo restores the complete saved state, including its address. Reacquiring identical coordinates with the same address normalises to `Unchanged`.
+
+Only Add or Replace can initiate permission handling. The editor uses a single Activity Result launcher for both foreground permissions, reads the current grant after the callback, and accepts approximate access without requesting an upgrade. It gives a rationale where Android recommends one and can offer an explicit App settings action after denial. Returning from settings requires a new Add or Replace action. Acquired approximate readings are labelled and displayed with fewer decimal places. Reported accuracy, when available, and fix age belong to the in-memory reading. Saved locations display their coordinates and any saved address without assuming an accuracy or permission level.
+
+A pending permission action and an active acquisition share the editor operation guard. The editor defers permission results until it is resumed. One ViewModel job owns each acquisition and uses a generation check and live session and permission checks before accepting a result. Cancel, leaving the editor, ViewModel clearance and session invalidation cancel the job. A normal stop cancels active acquisition and returning to the editor does not restart it. A configuration-change stop retains the original job, permission action and staged edit. Results can be applied only when the editor is resumed. Session revisions invalidate a previous editor even when the same account signs back in. The session observer is removed when the ViewModel clears.
+
+After process death the existing editor restoration reloads the authoritative owner-scoped note. Unsaved location edits, acquisition metadata and permission action ownership are lost. A new ViewModel uses a fresh Activity Result registry key. A permission result from the old editor cannot be delivered to the restored editor's launcher. Android may restart the process after a precise-to-approximate downgrade. Any later acquisition uses the current grant.
+
+Location errors and cancellation preserve the effective location and the prior edit. Feedback is separate from attachment errors and includes denial, changed access, disabled location, unavailable Play services or fix, timeout, invalid or stale data and provider failure. Coordinates and authentication information are kept out of logs. Text can still be edited during acquisition. Save, delete, camera, gallery, attachment edits and retries, the photo viewer and dictation are guarded against conflicting location operations. Back cancels the location operation and uses the existing general discard confirmation if there are unsaved changes. Declining to discard preserves the draft. Viewing a saved location or changing only acquisition metadata does not make the note dirty.
+
+### Saving and attachment recovery
+
+Save takes the pending location change into the existing authenticated note request. `Unchanged` omits the field, `Removed` sends JSON null and `Replaced` sends the new coordinates and any address. A newly acquired location has no address, so it cannot carry forward an obsolete address. The editor writes confirmed note data through the existing owner-scoped Room pathway. A rejected request leaves the previous saved note and the pending edit available.
+
+An explicit null or valid location in a successful response makes the server's value authoritative. The editor reconciles it before photo synchronisation. If a photo operation or follow-up refresh fails, the remote note ID, the confirmed location and unresolved attachment work remain available. The next Save omits the already confirmed location unless the user has staged another change. Missing or malformed refresh data preserves the last valid cached location.
+
+If the mutation response lacks usable location data, preserving the cache does not confirm the requested edit. The editor keeps the location change pending and explains the uncertainty. A valid location value in an attachment-triggered refresh can resolve it. Otherwise the user can explicitly save again or undo the in-memory change. Undo and discard leave the server result as it stands. The editor adds no follow-up HTTP request for this case. Note creation still uses a one-shot POST. A known remote ID is retained after an attachment failure, and an ambiguous creation continues to block another POST.
+
+### Editor verification
+
+The final debug build succeeded. The disposable API 35 emulator `QuickNote_Task3_API_35` (`emulator-5580`) ran **108 instrumented tests**, comprising the 86 baseline tests and 22 new editor tests, with zero failures, errors or skips. The Gradle JVM unit test task reported `NO-SOURCE`.
+
+The tests cover staged edits and dirty state, permission ownership and live grant changes, cancellation and obsolete results, session invalidation, operation guards, request JSON, cache authority and attachment recovery. Actual Activity recreation is exercised for a pending permission request, an in-flight acquisition and an unsaved location. The permission test intercepts the AndroidX request and supplies a simulated result. The layout tests use synthetic window insets for keyboard and scrolling checks. GPS, system permission dialogs and emulator location simulation still require the manual checks below.
+
+### Manual verification checklist
+
+These checks remain to be performed in an isolated test environment with synthetic notes.
+
+- Open a new note and a saved note with an address. Verify that opening either editor leaves the permission dialog closed.
+- Add a location and exercise the real Android permission dialog with approximate access, precise access, denial and repeated denial. Rotate while the dialog is visible and verify that it appears only once. Return from App settings and confirm that acquisition needs a fresh action.
+- Verify a physical-device fix and a simulated emulator fix. Check approximate formatting, reported accuracy, device location disabled and cancellation while replacing a location.
+- Rotate during acquisition and with a staged draft. Background the app during acquisition, then return. Check account changes and process restart after a permission downgrade.
+- Save, reopen, replace, remove and undo. Discard a location-only edit. Exercise a note save with a failed photo operation and retry the attachment work.
+- Check keyboard and scroll reachability in portrait and landscape, plus TalkBack labels for the location controls and feedback.
