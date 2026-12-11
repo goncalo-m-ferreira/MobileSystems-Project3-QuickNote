@@ -19,6 +19,7 @@ const databaseUrl = `postgresql://postgres:quicknote_test@127.0.0.1:${port}/quic
 process.env.DATABASE_URL = databaseUrl;
 const db = require('../src/db');
 const migration = readFileSync(join(__dirname, '../migrations/001_note_photos.sql'), 'utf8');
+const locationMigration = readFileSync(join(__dirname, '../migrations/002_note_location.sql'), 'utf8');
 const owner = { email: 'legacy-owner@example.invalid', password: 'synthetic-password' };
 const other = { email: 'new-user@example.invalid', password: 'synthetic-password' };
 let tempDirectory;
@@ -50,14 +51,15 @@ after(async () => {
   if (tempDirectory) await rm(tempDirectory, { recursive: true, force: true });
 });
 
-function launchServer() {
+function launchServer(connectionString = databaseUrl) {
   const child = spawn(process.execPath, [join(__dirname, '../src/server.js')], {
     cwd: tempDirectory,
     env: {
       SystemRoot: process.env.SystemRoot,
-      DATABASE_URL: databaseUrl,
+      DATABASE_URL: connectionString,
       JWT_SECRET: 'quicknote-server-regression-test-key',
       PORT: '0',
+      QUICKNOTE_BIND_HOST: '127.0.0.1',
       NODE_ENV: 'test'
     },
     stdio: ['ignore', 'pipe', 'pipe']
@@ -89,11 +91,11 @@ async function stopServer() {
   running = undefined;
 }
 
-async function request(path, { method = 'GET', token, data, photo } = {}) {
+async function request(path, { method = 'GET', token, data, raw, photo } = {}) {
   const headers = {};
   if (token) headers.Authorization = `Bearer ${token}`;
-  if (data) headers['Content-Type'] = 'application/json';
-  let body = data ? JSON.stringify(data) : undefined;
+  if (data || raw !== undefined) headers['Content-Type'] = 'application/json';
+  let body = raw ?? (data ? JSON.stringify(data) : undefined);
   if (photo) {
     body = new FormData();
     body.append('photo', new Blob([photo.bytes], { type: photo.mime }), 'synthetic-photo');
@@ -129,23 +131,156 @@ async function addPhoto(path, bytes, mime) {
   return photo;
 }
 
-test('server exits before listening when the manual migration is missing', async () => {
-  running = launchServer();
-  const [code] = await running.closed;
-  assert.equal(code, 1, running.output);
-  assert.match(running.output, /Required migration 001_note_photos is missing/);
-  assert.doesNotMatch(running.output, /QuickNote API running/);
+async function expectStartupFailure(version, connectionString = databaseUrl) {
+  const failed = launchServer(connectionString);
+  const timeout = setTimeout(() => failed.child.kill(), 10_000);
+  try {
+    const [code] = await failed.closed;
+    assert.equal(code, 1, failed.output);
+    assert.ok(failed.output.includes('Required migration ' + version + ' is missing, inconsistent or unreadable.'));
+    assert.match(failed.output, /Apply the migration manually or investigate the schema and permissions/);
+    assert.doesNotMatch(failed.output, /QuickNote API running|Database schema initialized|quicknote_test@/);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function locationSchema() {
+  const { rows: [schema] } = await db.query(
+    `SELECT
+       (SELECT array_agg(version ORDER BY version) FROM schema_migrations) AS versions,
+       (SELECT jsonb_agg(a ORDER BY a.attname) FROM pg_attribute a
+        WHERE a.attrelid = 'notes'::regclass
+          AND a.attname IN ('latitude', 'longitude', 'location_address') AND NOT a.attisdropped) AS columns,
+       (SELECT pg_get_constraintdef(oid, false) FROM pg_constraint
+        WHERE conrelid = 'notes'::regclass AND conname = 'notes_location_check') AS constraint_definition`
+  );
+  return schema;
+}
+
+test('server exits before listening when migration 001 is missing', async () => {
+  await expectStartupFailure('001_note_photos');
   const { rows: [schema] } = await db.query(
     "SELECT to_regclass('note_photos') AS photos, to_regclass('schema_migrations') AS migrations"
   );
   assert.deepEqual(schema, { photos: null, migrations: null });
 });
 
-test('server starts after the manual migration and health is ready', async () => {
+test('server exits before listening when only migration 001 is applied', async () => {
   await db.query(migration);
+  const before = await locationSchema();
+  assert.deepEqual(before, { versions: ['001_note_photos'], columns: null, constraint_definition: null });
+  await expectStartupFailure('002_note_location');
+  assert.deepEqual(await locationSchema(), before);
+  await db.query(locationMigration);
+});
+
+test('server requires the location migration record even when the schema matches', async () => {
+  const { rows: [record] } = await db.query(
+    "DELETE FROM schema_migrations WHERE version = '002_note_location' RETURNING applied_at"
+  );
+  try {
+    const before = await locationSchema();
+    assert.deepEqual(before.versions, ['001_note_photos']);
+    await expectStartupFailure('002_note_location');
+    assert.deepEqual(await locationSchema(), before);
+  } finally {
+    await db.query("INSERT INTO schema_migrations (version, applied_at) VALUES ('002_note_location', $1)", [record.applied_at]);
+  }
+});
+
+test('server requires the notes table without recreating it', async () => {
+  await db.query('ALTER TABLE notes RENAME TO notes_startup_fixture');
+  try {
+    await expectStartupFailure('002_note_location');
+    const { rows: [schema] } = await db.query("SELECT to_regclass('notes') AS notes");
+    assert.equal(schema.notes, null);
+  } finally {
+    await db.query('ALTER TABLE notes_startup_fixture RENAME TO notes');
+  }
+});
+
+test('server rejects a view masquerading as the migration tracking table', async () => {
+  await db.query(`
+    ALTER TABLE schema_migrations RENAME TO schema_migrations_startup_fixture;
+    CREATE VIEW schema_migrations AS SELECT * FROM schema_migrations_startup_fixture
+  `);
+  try {
+    await expectStartupFailure('002_note_location');
+    const { rows: [schema] } = await db.query("SELECT relkind FROM pg_class WHERE oid = 'schema_migrations'::regclass");
+    assert.equal(schema.relkind, 'v');
+  } finally {
+    await db.query('DROP VIEW schema_migrations; ALTER TABLE schema_migrations_startup_fixture RENAME TO schema_migrations');
+  }
+});
+
+const schemaConflicts = [
+  ['a missing location column', 'ALTER TABLE notes DROP COLUMN longitude'],
+  ['an incorrect location column type', 'ALTER TABLE notes ALTER COLUMN location_address TYPE VARCHAR(499)'],
+  ['a non-nullable location column', 'ALTER TABLE notes ALTER COLUMN latitude SET NOT NULL'],
+  ['an unexpected location column default', 'ALTER TABLE notes ALTER COLUMN longitude SET DEFAULT 0'],
+  ['a missing location constraint', 'ALTER TABLE notes DROP CONSTRAINT notes_location_check'],
+  ['an unvalidated location constraint', (definition) =>
+    'ALTER TABLE notes DROP CONSTRAINT notes_location_check; ' +
+    'ALTER TABLE notes ADD CONSTRAINT notes_location_check ' + definition + ' NOT VALID'],
+  ['a non-enforced location constraint', (definition) =>
+    'ALTER TABLE notes DROP CONSTRAINT notes_location_check; ' +
+    'ALTER TABLE notes ADD CONSTRAINT notes_location_check ' + definition + ' NOT ENFORCED'],
+  ['a permissive constraint under the expected name',
+    'ALTER TABLE notes DROP CONSTRAINT notes_location_check; ' +
+    'ALTER TABLE notes ADD CONSTRAINT notes_location_check CHECK (true)']
+];
+
+for (const [label, change] of schemaConflicts) {
+  test('server rejects ' + label + ' without repairing the schema', async () => {
+    const correct = await locationSchema();
+    // Only the NOT NULL case needs populated rows during the schema change.
+    if (label === 'a non-nullable location column') {
+      await db.query('UPDATE notes SET latitude = 0, longitude = 0');
+    }
+    await db.query(typeof change === 'function' ? change(correct.constraint_definition) : change);
+    try {
+      const altered = await locationSchema();
+      assert.notDeepEqual(altered, correct);
+      assert.deepEqual(altered.versions, correct.versions);
+      await expectStartupFailure('002_note_location');
+      assert.deepEqual(await locationSchema(), altered);
+    } finally {
+      await db.query(`
+        ALTER TABLE notes DROP CONSTRAINT IF EXISTS notes_location_check,
+          DROP COLUMN IF EXISTS latitude, DROP COLUMN IF EXISTS longitude, DROP COLUMN IF EXISTS location_address;
+        DELETE FROM schema_migrations WHERE version = '002_note_location'
+      `);
+      await db.query(locationMigration);
+    }
+  });
+}
+
+test('server rejects a role that cannot read all location columns', async () => {
+  await db.query(`
+    CREATE ROLE quicknote_schema_reader LOGIN PASSWORD 'quicknote_test';
+    GRANT USAGE ON SCHEMA public TO quicknote_schema_reader;
+    GRANT SELECT ON schema_migrations, note_photos TO quicknote_schema_reader;
+    GRANT SELECT (latitude, longitude) ON notes TO quicknote_schema_reader
+  `);
+  try {
+    const before = await locationSchema();
+    const readerUrl = databaseUrl.replace('postgres:', 'quicknote_schema_reader:');
+    await expectStartupFailure('002_note_location', readerUrl);
+    assert.deepEqual(await locationSchema(), before);
+  } finally {
+    await db.query('DROP OWNED BY quicknote_schema_reader; DROP ROLE quicknote_schema_reader');
+  }
+});
+
+test('server starts after both manual migrations and health is ready', async () => {
+  const schema = await locationSchema();
+  assert.deepEqual(schema.versions, ['001_note_photos', '002_note_location']);
   await startServer();
   const health = await json('/health', 200);
   assert.equal(health.status, 'ok');
+  assert.equal(health.service, 'QuickNote API');
+  assert.ok(Number.isFinite(Date.parse(health.timestamp)));
 });
 
 test('accounts can register, log in, authenticate with JWT and update profiles', async () => {
@@ -171,11 +306,22 @@ test('note CRUD, singular photo lifecycle and plural photo routes work on the re
   const path = await createNote('Original title');
   const note = (await json(path, 200, { token: ownerToken })).note;
   assert.equal(note.title, 'Original title');
+  assert.equal(note.location, null);
   const edited = await json(path, 200, {
-    method: 'PUT', token: ownerToken, data: { title: 'Edited title', content: 'Edited content' }
+    method: 'PUT', token: ownerToken,
+    data: { title: 'Edited title', content: 'Edited content', location: { latitude: 0, longitude: 0 } }
   });
   assert.equal(edited.note.title, 'Edited title');
-  assert.equal((await json(path, 200, { token: ownerToken })).note.content, 'Edited content');
+  const location = { latitude: 0, longitude: 0, address: null };
+  assert.deepEqual(edited.note.location, location);
+  const updated = (await json(path, 200, { token: ownerToken })).note;
+  assert.equal(updated.content, 'Edited content');
+  assert.deepEqual(updated.location, location);
+  const textOnly = await json(path, 200, {
+    method: 'PUT', token: ownerToken, data: { title: 'Old client', content: 'Text-only edit' }
+  });
+  assert.equal(textOnly.note.content, 'Text-only edit');
+  assert.deepEqual(textOnly.note.location, location);
   assert.ok((await json('/notes', 200, { token: ownerToken })).notes.some(({ id }) => id === note.id));
   await json(path, 403, { token: otherToken });
 
@@ -219,16 +365,81 @@ test('concurrent legacy and plural requests leave only the serialized outcomes',
   await expectPhoto(`${path}/photos/${added.id}`, jpeg, 'image/jpeg');
 });
 
-test('restart preserves new attachments and does not restore a deleted migrated photo', async () => {
+test('request and database failures keep location values private and roll back writes', async () => {
+  const path = await createNote('Privacy fixture');
+  const address = 'Synthetic row address sentinel';
+  const submittedAddress = 'Synthetic submitted address sentinel';
+  const location = { latitude: 38.876543, longitude: -9.123456, address };
+  const saved = await json(path, 200, {
+    method: 'PUT', token: ownerToken, data: { title: 'Private row', content: 'Private fixture text', location }
+  });
+  const retained = await addPhoto(path, png, 'image/png');
+  const before = (await json(path, 200, { token: ownerToken })).note;
+  assert.deepEqual(before.location, saved.note.location);
+  const logStart = running.output.length;
+  const rawBodySentinel = 'Synthetic raw request sentinel';
+
+  assert.deepEqual(await json('/notes', 400, {
+    method: 'POST', token: ownerToken, raw: '{"title":"' + rawBodySentinel
+  }), { error: 'Malformed JSON payload in request body.' });
+  assert.deepEqual(await json('/notes', 413, {
+    method: 'POST', token: ownerToken, data: { title: rawBodySentinel, content: 'x'.repeat(110_000) }
+  }), { error: 'Request body is too large.' });
+  assert.deepEqual(await json('/notes/%ZZ' + encodeURIComponent(rawBodySentinel), 400, { token: ownerToken }),
+    { error: 'Malformed URL parameter.' });
+  await json(path, 400, {
+    method: 'PUT', token: ownerToken, data: { title: 'Private row', content: 'Synthetic', location: { latitude: 0 } }
+  });
+
+  // Existing rows can remain, but any write touching the fixture now fails.
+  await db.query("ALTER TABLE notes ADD CONSTRAINT test_private_row CHECK (title <> 'Private row') NOT VALID");
+  try {
+    const rejectedLocation = { latitude: 51.123456, longitude: -0.654321, address: submittedAddress };
+    assert.deepEqual(await json(path, 500, {
+      method: 'PUT', token: ownerToken, data: { title: 'Private row', content: 'Submitted private text', location: rejectedLocation }
+    }), { error: 'Internal server error updating note.' });
+    assert.deepEqual(await json(path + '/photos', 500, {
+      method: 'POST', token: ownerToken, photo: { bytes: jpeg, mime: 'image/jpeg' }
+    }), { error: 'Internal server error handling note photo.' });
+    assert.deepEqual(await json(path + '/photos/' + retained.id, 500, {
+      method: 'DELETE', token: ownerToken
+    }), { error: 'Internal server error handling note photo.' });
+    assert.deepEqual((await json(path, 200, { token: ownerToken })).note, before);
+    assert.deepEqual((await json(path + '/photos', 200, { token: ownerToken })).photos, [retained]);
+    await expectPhoto(path + '/photos/' + retained.id, png, 'image/png');
+
+    const expectedLogs = ['Error updating note.', 'Error handling note photo.'];
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (expectedLogs.every((message) => running.output.slice(logStart).includes(message))) break;
+      await delay(25);
+    }
+    const errorLogs = running.output.slice(logStart);
+    for (const message of expectedLogs) assert.ok(errorLogs.includes(message));
+    for (const secret of [address, submittedAddress, rawBodySentinel, '38.876543', '-9.123456',
+      '51.123456', '-0.654321', 'Private fixture text', 'Submitted private text', ownerToken, databaseUrl]) {
+      assert.ok(!errorLogs.includes(secret), 'Private data appeared in server logs.');
+    }
+  } finally {
+    await db.query('ALTER TABLE notes DROP CONSTRAINT test_private_row');
+  }
+});
+
+test('restart preserves a saved location and new attachments without restoring a deleted photo', async () => {
   const path = `/notes/${migratedNoteId}`;
   await expectPhoto(`${path}/photo`, png, 'image/png');
   const { photos: [migrated] } = await json(`${path}/photos`, 200, { token: ownerToken });
   await expectPhoto(`${path}/photos/${migrated.id}`, png, 'image/png');
   await json(`${path}/photos/${migrated.id}`, 200, { method: 'DELETE', token: ownerToken });
   const kept = await addPhoto(path, jpeg, 'image/jpeg');
+  const location = { latitude: 38.7223, longitude: -9.1393, address: 'Praça do Comércio, Lisboa' };
+  const saved = await json(path, 200, {
+    method: 'PUT', token: ownerToken, data: { title: 'Located note', content: 'Saved before restart', location }
+  });
+  assert.deepEqual(saved.note.location, location);
   await stopServer();
   await startServer();
-  await json('/health', 200);
+  assert.equal((await json('/health', 200)).status, 'ok');
+  assert.deepEqual((await json(path, 200, { token: ownerToken })).note, saved.note);
   assert.deepEqual((await json(`${path}/photos`, 200, { token: ownerToken })).photos, [kept]);
   await json(`${path}/photos/${migrated.id}`, 404, { token: ownerToken });
   await expectPhoto(`${path}/photo`, jpeg, 'image/jpeg');

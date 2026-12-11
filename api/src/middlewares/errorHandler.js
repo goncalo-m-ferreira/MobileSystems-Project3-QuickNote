@@ -12,13 +12,21 @@ function errorHandler(err, req, res, next) {
     return res.status(400).json({ error: 'Invalid photo upload.' });
   }
 
-  console.error('Unhandled Error:', err);
+  if (err.type === 'entity.too.large' && err.status === 413) {
+    return res.status(413).json({ error: 'Request body is too large.' });
+  }
 
-  // Handle custom application errors with defined status codes
-  const statusCode = err.statusCode || 500;
-  const message = err.message || 'Internal server error.';
+  if (err instanceof URIError && err.status === 400) {
+    return res.status(400).json({ error: 'Malformed URL parameter.' });
+  }
 
-  return res.status(statusCode).json({ error: message });
+  const statusCode = err.statusCode ?? err.status;
+  if (Number.isInteger(statusCode) && statusCode >= 400 && statusCode < 500) {
+    return res.status(statusCode).json({ error: 'Invalid request.' });
+  }
+
+  console.error('Unhandled request error.');
+  return res.status(500).json({ error: 'Internal server error.' });
 }
 
 module.exports = errorHandler;

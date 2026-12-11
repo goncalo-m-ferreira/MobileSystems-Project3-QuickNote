@@ -18,7 +18,7 @@ function photoError(res, error) {
   if (error.code === 'NOTE_PHOTO_LIMIT_REACHED' || error.code === 'NOTE_HAS_MULTIPLE_PHOTOS') {
     return res.status(409).json({ error: error.message });
   }
-  console.error('Error handling note photo:', error);
+  console.error('Error handling note photo.');
   return res.status(500).json({ error: 'Internal server error handling note photo.' });
 }
 

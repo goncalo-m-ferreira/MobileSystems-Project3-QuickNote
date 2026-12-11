@@ -1,9 +1,12 @@
 const NoteModel = require('../models/noteModel');
+const { NoteLocationValidationError } = require('../utils/noteLocation');
 
-const NOTE_ID_REGEX = /^[1-9]\d*$/;
+const MAX_NOTE_ID = '2147483647';
 
-function isValidNoteId(idParam) {
-  return typeof idParam === 'string' && NOTE_ID_REGEX.test(idParam);
+function isValidNoteId(value) {
+  return typeof value === 'string' && value.length > 0 && value.length <= MAX_NOTE_ID.length
+    && value[0] !== '0' && !/[^0-9]/.test(value)
+    && (value.length < MAX_NOTE_ID.length || value <= MAX_NOTE_ID);
 }
 
 const NoteController = {
@@ -11,8 +14,8 @@ const NoteController = {
     try {
       const notes = await NoteModel.findAllByUser(req.user.userId);
       return res.status(200).json({ notes });
-    } catch (error) {
-      console.error('Error fetching notes:', error);
+    } catch {
+      console.error('Error fetching notes.');
       return res.status(500).json({ error: 'Internal server error fetching notes.' });
     }
   },
@@ -20,7 +23,7 @@ const NoteController = {
   async getById(req, res) {
     try {
       if (!isValidNoteId(req.params.id)) {
-        return res.status(400).json({ error: 'Invalid note ID format.' });
+        return res.status(400).json({ error: 'Invalid note ID format or range.' });
       }
       const noteId = parseInt(req.params.id, 10);
 
@@ -35,15 +38,15 @@ const NoteController = {
       }
 
       return res.status(200).json({ note });
-    } catch (error) {
-      console.error('Error fetching note:', error);
+    } catch {
+      console.error('Error fetching note.');
       return res.status(500).json({ error: 'Internal server error fetching note.' });
     }
   },
 
   async create(req, res) {
     try {
-      const { title, content } = req.body;
+      const { title, content, location } = req.body ?? {};
 
       if (!title || typeof title !== 'string' || title.trim() === '') {
         return res.status(400).json({ error: 'Note title is required.' });
@@ -60,7 +63,8 @@ const NoteController = {
       const newNote = await NoteModel.create(
         req.user.userId,
         title.trim(),
-        content.trim()
+        content.trim(),
+        location
       );
 
       return res.status(201).json({
@@ -68,7 +72,10 @@ const NoteController = {
         note: newNote
       });
     } catch (error) {
-      console.error('Error creating note:', error);
+      if (error instanceof NoteLocationValidationError) {
+        return res.status(400).json({ error: error.message });
+      }
+      console.error('Error creating note.');
       return res.status(500).json({ error: 'Internal server error creating note.' });
     }
   },
@@ -76,7 +83,7 @@ const NoteController = {
   async update(req, res) {
     try {
       if (!isValidNoteId(req.params.id)) {
-        return res.status(400).json({ error: 'Invalid note ID format.' });
+        return res.status(400).json({ error: 'Invalid note ID format or range.' });
       }
       const noteId = parseInt(req.params.id, 10);
 
@@ -90,7 +97,7 @@ const NoteController = {
         return res.status(403).json({ error: 'Forbidden: You do not have permission to modify this note.' });
       }
 
-      const { title, content } = req.body;
+      const { title, content, location } = req.body ?? {};
 
       if (!title || typeof title !== 'string' || title.trim() === '') {
         return res.status(400).json({ error: 'Note title is required.' });
@@ -108,15 +115,21 @@ const NoteController = {
         noteId,
         req.user.userId,
         title.trim(),
-        content.trim()
+        content.trim(),
+        location
       );
+
+      if (!updatedNote) return res.status(404).json({ error: 'Note not found.' });
 
       return res.status(200).json({
         message: 'Note updated successfully.',
         note: updatedNote
       });
     } catch (error) {
-      console.error('Error updating note:', error);
+      if (error instanceof NoteLocationValidationError) {
+        return res.status(400).json({ error: error.message });
+      }
+      console.error('Error updating note.');
       return res.status(500).json({ error: 'Internal server error updating note.' });
     }
   },
@@ -124,7 +137,7 @@ const NoteController = {
   async delete(req, res) {
     try {
       if (!isValidNoteId(req.params.id)) {
-        return res.status(400).json({ error: 'Invalid note ID format.' });
+        return res.status(400).json({ error: 'Invalid note ID format or range.' });
       }
       const noteId = parseInt(req.params.id, 10);
 
@@ -138,10 +151,11 @@ const NoteController = {
         return res.status(403).json({ error: 'Forbidden: You do not have permission to delete this note.' });
       }
 
-      await NoteModel.delete(noteId, req.user.userId);
+      const deleted = await NoteModel.delete(noteId, req.user.userId);
+      if (!deleted) return res.status(404).json({ error: 'Note not found.' });
       return res.status(200).json({ message: 'Note deleted successfully.' });
-    } catch (error) {
-      console.error('Error deleting note:', error);
+    } catch {
+      console.error('Error deleting note.');
       return res.status(500).json({ error: 'Internal server error deleting note.' });
     }
   }
