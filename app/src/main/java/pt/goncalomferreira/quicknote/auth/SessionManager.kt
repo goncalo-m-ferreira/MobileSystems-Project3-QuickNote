@@ -2,6 +2,7 @@ package pt.goncalomferreira.quicknote.auth
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.util.UUID
 
 class SessionManager(context: Context) {
 
@@ -14,7 +15,10 @@ class SessionManager(context: Context) {
         } else {
             token.trim()
         }
-        prefs.edit().putString(KEY_JWT_TOKEN, cleanToken).apply()
+        prefs.edit()
+            .putString(KEY_JWT_TOKEN, cleanToken)
+            .putString(KEY_SESSION_REVISION, UUID.randomUUID().toString())
+            .apply()
     }
 
     fun getToken(): String? {
@@ -28,7 +32,12 @@ class SessionManager(context: Context) {
     }
 
     fun saveUserEmail(email: String) {
-        prefs.edit().putString(KEY_USER_EMAIL, email.trim()).apply()
+        val cleanEmail = email.trim()
+        if (prefs.getString(KEY_USER_EMAIL, null) == cleanEmail) return
+        prefs.edit()
+            .putString(KEY_USER_EMAIL, cleanEmail)
+            .putString(KEY_SESSION_REVISION, UUID.randomUUID().toString())
+            .apply()
     }
 
     fun getUserEmail(): String? {
@@ -45,9 +54,13 @@ class SessionManager(context: Context) {
         return if (!displayName.isNullOrBlank()) displayName else null
     }
 
-    internal fun observePhotoViewerAccess(onChanged: () -> Unit): () -> Unit {
+    internal fun sessionRevision(): String? = prefs.getString(KEY_SESSION_REVISION, null)
+
+    internal fun observeSessionAccess(onChanged: () -> Unit): () -> Unit {
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            if (key == null || key == KEY_JWT_TOKEN || key == KEY_USER_EMAIL) onChanged()
+            if (key == null || key == KEY_JWT_TOKEN || key == KEY_USER_EMAIL || key == KEY_SESSION_REVISION) {
+                onChanged()
+            }
         }
         prefs.registerOnSharedPreferenceChangeListener(listener)
         return { prefs.unregisterOnSharedPreferenceChangeListener(listener) }
@@ -58,12 +71,14 @@ class SessionManager(context: Context) {
             .remove(KEY_JWT_TOKEN)
             .remove(KEY_USER_EMAIL)
             .remove(KEY_USER_DISPLAY_NAME)
+            .putString(KEY_SESSION_REVISION, UUID.randomUUID().toString())
             .apply()
     }
 
     companion object {
         private const val PREF_NAME = "quicknote_session"
         private const val KEY_JWT_TOKEN = "jwt_token"
+        private const val KEY_SESSION_REVISION = "session_revision"
         private const val KEY_USER_EMAIL = "user_email"
         private const val KEY_USER_DISPLAY_NAME = "user_display_name"
     }

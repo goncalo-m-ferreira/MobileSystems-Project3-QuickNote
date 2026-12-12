@@ -21,7 +21,20 @@ data class Note(
     val updatedAt: Long = System.currentTimeMillis(),
     val remoteId: Long? = null,
     val ownerEmail: String = LEGACY_OWNER,
+    val latitude: Double? = null,
+    val longitude: Double? = null,
+    val locationAddress: String? = null,
 ) {
+    init {
+        require(
+            if (latitude == null || longitude == null) {
+                latitude == null && longitude == null && locationAddress == null
+            } else {
+                NoteLocation.isValid(latitude, longitude, locationAddress)
+            }
+        ) { "Invalid note location." }
+    }
+
     companion object {
         const val LEGACY_OWNER = "__legacy__"
     }

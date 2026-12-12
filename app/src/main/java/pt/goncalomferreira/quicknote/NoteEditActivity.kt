@@ -6,7 +6,9 @@ import android.content.res.Resources
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
+import android.provider.Settings
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -21,10 +23,12 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.annotation.VisibleForTesting
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
@@ -61,6 +65,12 @@ import pt.goncalomferreira.quicknote.attachments.decodeAttachment
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.auth.SessionManager
 import pt.goncalomferreira.quicknote.data.AppDatabase
+import pt.goncalomferreira.quicknote.location.AndroidLocationAddressResolver
+import pt.goncalomferreira.quicknote.location.FusedDeviceLocationProvider
+import pt.goncalomferreira.quicknote.location.LocationAddressResolver
+import pt.goncalomferreira.quicknote.location.LocationPermissionState
+import pt.goncalomferreira.quicknote.location.openLocationInMaps
+import pt.goncalomferreira.quicknote.model.NoteLocationChange
 import pt.goncalomferreira.quicknote.network.ApiClient
 import java.io.File
 
@@ -111,6 +121,8 @@ class NoteEditActivity : AppCompatActivity() {
         else toast(R.string.microphone_permission_required)
     }
 
+    private lateinit var locationPermissionLauncher: ActivityResultLauncher<Array<String>>
+
     private val takePictureLauncher = registerForActivityResult(
         ActivityResultContracts.TakePicture()
     ) { success ->
@@ -141,6 +153,7 @@ class NoteEditActivity : AppCompatActivity() {
         ownerEmail = account
 
         val accountSession = sessionManager
+        val sessionRevision = accountSession.sessionRevision()
         val cache = context.cacheDir
         val api = ApiClient.apiService
         val dao = AppDatabase.getDatabase(context).noteDao()
@@ -153,14 +166,31 @@ class NoteEditActivity : AppCompatActivity() {
             override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T =
                 checkNotNull(modelClass.cast(NoteEditorViewModel(
                     extras.createSavedStateHandle(), dao, cache, account, editorNoteId,
-                    { accountSession.getAuthorizationHeader().takeIf { accountSession.getUserEmail() == account } },
-                    attachments, api
+                    {
+                        accountSession.getAuthorizationHeader().takeIf {
+                            accountSession.getUserEmail() == account && accountSession.sessionRevision() == sessionRevision
+                        }
+                    },
+                    attachments, api,
+                    locationAccessForTest ?: EditorLocationAccess(FusedDeviceLocationProvider.create(context)) {
+                        LocationPermissionState.current(context)
+                    },
+                    accountSession::observeSessionAccess,
+                    addressResolverForTest ?: if (locationAccessForTest == null) {
+                        AndroidLocationAddressResolver.create(context)
+                    } else null
                 )))
         })[NoteEditorViewModel::class.java]
 
-        if (!editor.belongsToAccount(account)) {
+        if (!editor.belongsToAccount(account) || !editor.checkSession()) {
             finish()
             return
+        }
+
+        locationPermissionLauncher = activityResultRegistry.register(
+            editor.locationPermissionKey, this, ActivityResultContracts.RequestMultiplePermissions()
+        ) {
+            if (!isFinishing) editor.onLocationPermissionResult()
         }
 
         val viewerLoader = PhotoViewerImageLoader(api, cache)
@@ -202,6 +232,30 @@ class NoteEditActivity : AppCompatActivity() {
         buttonCamera.setOnClickListener { launchCamera() }
         buttonGallery.setOnClickListener { launchGallery() }
         buttonGuardar.setOnClickListener { saveNote() }
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.locationHeading), true)
+        findViewById<View>(R.id.locationRequest).setOnClickListener {
+            if (editor.canRequestLocation()) {
+                speechRecognizer?.destroy()
+                speechRecognizer = null
+                if (editor.requestLocation(showLocationPermissionRationale())) launchLocationPermission()
+            }
+        }
+        findViewById<View>(R.id.locationRemove).setOnClickListener { editor.removeLocation() }
+        findViewById<View>(R.id.locationUndo).setOnClickListener { editor.undoLocationChange() }
+        findViewById<View>(R.id.locationFindAddress).setOnClickListener {
+            if (editor.state.value.location.addressLookup == EditorAddressLookup.FINDING) editor.cancelAddressLookup()
+            else editor.findAddress()
+        }
+        findViewById<View>(R.id.locationOpenMaps).setOnClickListener { openMaps() }
+        findViewById<View>(R.id.locationCancel).setOnClickListener { editor.cancelLocation() }
+        findViewById<View>(R.id.locationContinue).setOnClickListener {
+            if (editor.continueLocationPermission()) launchLocationPermission()
+        }
+        findViewById<View>(R.id.locationSettings).setOnClickListener {
+            if (editor.canInteract()) {
+                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
+            }
+        }
         buttonEliminar.setOnClickListener {
             AlertDialog.Builder(this)
                 .setTitle(R.string.delete_note)
@@ -231,7 +285,33 @@ class NoteEditActivity : AppCompatActivity() {
 
     override fun onStart() {
         super.onStart()
-        if (::editor.isInitialized && sessionManager.getUserEmail() != ownerEmail) finish()
+        if (::editor.isInitialized && !editor.checkSession()) finish()
+    }
+
+    override fun onPostResume() {
+        super.onPostResume()
+        if (::editor.isInitialized && !isFinishing) editor.onEditorResumed()
+    }
+
+    override fun onPause() {
+        if (::editor.isInitialized) editor.onEditorPaused()
+        super.onPause()
+    }
+
+    override fun onStop() {
+        if (::editor.isInitialized) editor.onEditorStopped(isChangingConfigurations)
+        super.onStop()
+    }
+
+    private fun showLocationPermissionRationale(): Boolean =
+        shouldShowRequestPermissionRationale(Manifest.permission.ACCESS_COARSE_LOCATION)
+
+    private fun launchLocationPermission() {
+        try {
+            locationPermissionLauncher.launch(LocationPermissionState.foregroundPermissions())
+        } catch (_: RuntimeException) {
+            editor.onLocationPermissionLaunchFailed()
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -293,7 +373,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun render(note: NoteEditorState, photos: AttachmentState) {
-        if (sessionManager.getUserEmail() != ownerEmail) {
+        if (note.sessionInvalidated || sessionManager.getUserEmail() != ownerEmail) {
             finish()
             return
         }
@@ -318,15 +398,18 @@ class NoteEditActivity : AppCompatActivity() {
         if (note.note != null || photos.remoteNoteId != null) {
             findViewById<TextView>(R.id.textViewEditorTitulo).setText(R.string.editor_edit_note_title)
         }
-        val idle = !note.busy && !note.capturePending && note.galleryPickerMode == null && !photos.isBusy
-        val enabled = note.ready && idle
+        val enabled = editor.canInteract()
+        renderLocation(note)
         val uncertain = photos.pendingUploads.any { it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD }
         buttonGuardar.isEnabled = enabled && !note.creationUncertain
         buttonEliminar.isVisible = note.note != null
         buttonEliminar.isEnabled = enabled
         buttonDitado.isEnabled = enabled
-        editTextTitulo.isEnabled = enabled
-        editTextConteudo.isEnabled = enabled
+        // Keep typing and scrolling available while a location is being acquired.
+        val textEnabled = note.ready && !note.busy && !note.capturePending &&
+            note.galleryPickerMode == null && !photos.isBusy && !editor.isViewingPhoto
+        editTextTitulo.isEnabled = textEnabled
+        editTextConteudo.isEnabled = textEnabled
         val canAdd = enabled && editor.canAddAttachment()
         buttonCamera.isEnabled = canAdd
         buttonGallery.isEnabled = canAdd
@@ -345,7 +428,7 @@ class NoteEditActivity : AppCompatActivity() {
         refreshButton.isVisible = authRequired || (photos.remoteNoteId != null &&
             (photos.loadProblem != null || attachmentProblem?.kind in setOf(AttachmentProblemKind.NOT_FOUND, AttachmentProblemKind.LIMIT_REACHED) ||
                 uncertain || thumbnailRefreshNeeded))
-        refreshButton.isEnabled = idle
+        refreshButton.isEnabled = enabled
         refreshButton.setText(if (authRequired) R.string.login_button else R.string.attachment_refresh)
         refreshButton.setOnClickListener {
             if (authRequired) requestLeave(signIn = true)
@@ -394,6 +477,121 @@ class NoteEditActivity : AppCompatActivity() {
         }
     }
 
+    private fun renderLocation(note: NoteEditorState) {
+        val draft = note.location
+        val location = note.effectiveLocation
+        val approximate = draft.reading?.permission == LocationPermissionState.APPROXIMATE
+        findViewById<TextView>(R.id.locationDetails).text = when {
+            location != null -> getString(
+                if (approximate) R.string.location_coordinates_approximate else R.string.location_coordinates,
+                location.latitude, location.longitude
+            )
+            draft.change == NoteLocationChange.Removed -> getString(R.string.location_pending_removal)
+            else -> getString(R.string.location_empty)
+        }
+        findViewById<TextView>(R.id.locationAddress).apply {
+            isVisible = location?.address != null
+            text = location?.address
+        }
+        findViewById<TextView>(R.id.locationAccuracy).apply {
+            val accuracy = draft.reading?.accuracyMetres
+            val details = listOfNotNull(
+                getString(R.string.location_approximate).takeIf { approximate },
+                accuracy?.let { getString(R.string.location_accuracy, it) }
+            )
+            isVisible = details.isNotEmpty()
+            text = details.joinToString("\n")
+        }
+        val status = when {
+            draft.operation == EditorLocationOperation.RATIONALE -> R.string.location_permission_rationale
+            draft.operation == EditorLocationOperation.ACQUIRING -> R.string.location_acquiring
+            draft.operation != null || draft.permissionCallbackPending -> R.string.location_waiting_permission
+            draft.unconfirmedSave -> R.string.location_save_unconfirmed
+            draft.change is NoteLocationChange.Replaced -> R.string.location_pending_save
+            else -> null
+        }
+        findViewById<TextView>(R.id.locationStatus).apply {
+            isVisible = status != null
+            text = status?.let { getString(it) }
+        }
+        findViewById<TextView>(R.id.locationFeedback).apply {
+            val feedback = draft.feedback?.let { getString(locationFeedbackMessage(it)) }
+            isVisible = feedback != null
+            text = if (feedback != null && location != null && draft.feedback != EditorLocationFeedback.CANCELLED) {
+                getString(R.string.location_retained, feedback)
+            } else feedback
+        }
+        val findingAddress = draft.addressLookup == EditorAddressLookup.FINDING
+        val addressStatus = when (draft.addressLookup) {
+            EditorAddressLookup.FINDING -> R.string.address_finding
+            EditorAddressLookup.UNAVAILABLE -> if (location?.address == null) R.string.address_unavailable
+                else R.string.address_previous_kept
+            null -> null
+        }
+        findViewById<TextView>(R.id.locationAddressStatus).apply {
+            isVisible = location != null && addressStatus != null
+            text = addressStatus?.let { getString(it) }
+        }
+        findViewById<Button>(R.id.locationFindAddress).apply {
+            isVisible = location != null && (location.address == null || draft.addressLookup != null)
+            isEnabled = findingAddress || editor.canFindAddress()
+            setText(when (draft.addressLookup) {
+                EditorAddressLookup.FINDING -> R.string.address_cancel
+                EditorAddressLookup.UNAVAILABLE -> R.string.address_retry
+                null -> R.string.address_find
+            })
+        }
+        findViewById<View>(R.id.locationOpenMaps).apply {
+            isVisible = location != null
+            isEnabled = editor.canInteract()
+        }
+        val canEdit = editor.canEditLocation()
+        findViewById<Button>(R.id.locationRequest).apply {
+            isVisible = draft.operation == null
+            isEnabled = editor.canRequestLocation()
+            setText(if (location == null && draft.change != NoteLocationChange.Removed) {
+                R.string.location_add
+            } else R.string.location_replace)
+        }
+        findViewById<View>(R.id.locationRemove).apply {
+            isVisible = draft.operation == null && location != null
+            isEnabled = canEdit
+        }
+        findViewById<View>(R.id.locationUndo).apply {
+            isVisible = draft.operation == null && draft.change != NoteLocationChange.Unchanged
+            isEnabled = canEdit
+        }
+        findViewById<View>(R.id.locationCancel).isVisible = draft.operation != null
+        findViewById<View>(R.id.locationContinue).isVisible = draft.operation == EditorLocationOperation.RATIONALE
+        findViewById<View>(R.id.locationSettings).apply {
+            isVisible = draft.operation == null && draft.feedback == EditorLocationFeedback.PERMISSION_DENIED &&
+                !showLocationPermissionRationale()
+            isEnabled = canEdit
+        }
+    }
+
+    private fun openMaps() {
+        if (isFinishing || isDestroyed) return
+        val location = editor.locationForMap() ?: return
+        if (openLocationInMaps(location, mapLaunchForTest ?: { startActivity(it) })) {
+            editor.cancelAddressLookup()
+        } else {
+            toast(R.string.location_map_unavailable)
+        }
+    }
+
+    private fun locationFeedbackMessage(feedback: EditorLocationFeedback): Int = when (feedback) {
+        EditorLocationFeedback.PERMISSION_DENIED -> R.string.location_permission_denied
+        EditorLocationFeedback.PERMISSION_CHANGED -> R.string.location_permission_changed
+        EditorLocationFeedback.DISABLED -> R.string.location_services_disabled
+        EditorLocationFeedback.PLAY_SERVICES -> R.string.location_play_services_unavailable
+        EditorLocationFeedback.UNAVAILABLE -> R.string.location_unavailable
+        EditorLocationFeedback.TIMEOUT -> R.string.location_timeout
+        EditorLocationFeedback.INVALID -> R.string.location_invalid
+        EditorLocationFeedback.FAILED -> R.string.location_failed
+        EditorLocationFeedback.CANCELLED -> R.string.location_cancelled
+    }
+
     private fun openPhotoViewer(key: String) {
         val fragments = supportFragmentManager
         if (fragments.isStateSaved || fragments.findFragmentByTag(PhotoViewerDialogFragment.TAG) != null ||
@@ -418,7 +616,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     internal fun observePhotoViewerAccess(onChanged: () -> Unit): () -> Unit =
-        sessionManager.observePhotoViewerAccess(onChanged)
+        sessionManager.observeSessionAccess(onChanged)
 
     private fun renderRows(rows: List<AttachmentRow>, enabled: Boolean, canUndo: Boolean) {
         findViewById<View>(R.id.attachmentScroll).isVisible = rows.isNotEmpty()
@@ -520,6 +718,7 @@ class NoteEditActivity : AppCompatActivity() {
 
     private fun requestLeave(signIn: Boolean = false) {
         if (!::editor.isInitialized) return
+        editor.cancelLocation(showFeedback = false)
         val note = editor.state.value
         val photos = editor.attachments.state.value
         if (note.busy || note.capturePending || photos.isBusy) {
@@ -527,13 +726,11 @@ class NoteEditActivity : AppCompatActivity() {
             return
         }
         val leave = {
+            editor.cancelAddressLookup()
             if (note.galleryPickerMode != null) editor.cancelGallerySelection()
             if (signIn) redirectToLogin() else finish()
         }
-        val textChanged = note.hasUnsavedText(editTextTitulo.text.toString(), editTextConteudo.text.toString())
-        if (!textChanged && photos.pendingUploads.isEmpty() && photos.pendingDeletions.isEmpty() &&
-            !note.creationUncertain
-        ) {
+        if (!editor.hasUnsavedChanges(editTextTitulo.text.toString(), editTextConteudo.text.toString())) {
             leave()
         } else {
             AlertDialog.Builder(this)
@@ -590,6 +787,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun checkSpeechAndStart() {
+        if (!editor.canInteract()) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             Toast.makeText(
                 this,
@@ -609,7 +807,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun startDictation() {
-        if (!::editor.isInitialized || editor.isViewingPhoto) return
+        if (!::editor.isInitialized || !editor.canInteract()) return
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
             Toast.makeText(
                 this,
@@ -681,10 +879,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun appendRecognizedText(recognizedText: String) {
-        val note = editor.state.value
-        if (recognizedText.isBlank() || editor.isViewingPhoto || note.busy || note.capturePending ||
-            note.galleryPickerMode != null
-        ) return
+        if (recognizedText.isBlank() || !editor.canInteract()) return
 
         val existingText = editTextConteudo.text.toString()
 
@@ -701,9 +896,24 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        if (::editor.isInitialized && !isChangingConfigurations) {
+            editor.cancelLocation(showFeedback = false)
+            editor.cancelAddressLookup()
+        }
         super.onDestroy()
         speechRecognizer?.destroy()
         speechRecognizer = null
+    }
+
+    internal companion object {
+        @VisibleForTesting
+        var locationAccessForTest: EditorLocationAccess? = null
+
+        @VisibleForTesting
+        var addressResolverForTest: LocationAddressResolver? = null
+
+        @VisibleForTesting
+        var mapLaunchForTest: ((Intent) -> Unit)? = null
     }
 }
 

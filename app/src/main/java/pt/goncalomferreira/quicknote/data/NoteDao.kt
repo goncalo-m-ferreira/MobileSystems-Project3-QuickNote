@@ -8,6 +8,8 @@ import androidx.room3.Query
 import androidx.room3.Transaction
 import androidx.room3.Update
 import pt.goncalomferreira.quicknote.model.Note
+import pt.goncalomferreira.quicknote.model.cachedLocation
+import pt.goncalomferreira.quicknote.model.withLocation
 
 // Define as operacoes de acesso a tabela de notas.
 @Dao
@@ -44,15 +46,32 @@ interface NoteDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(notes: List<Note>)
 
+    @Transaction
+    suspend fun storeRemoteNote(note: Note, preserveLocation: Boolean): Note {
+        val existing = getByRemoteId(note.ownerEmail, requireNotNull(note.remoteId))
+        val record = mergeCachedNote(note, existing, preserveLocation)
+        return if (existing == null) record.copy(id = insert(record)) else record.also { update(it) }
+    }
+
     // Substitui todo o cache local de um determinado utilizador de forma transacional.
     @Transaction
     suspend fun replaceCacheForOwner(
         ownerEmail: String,
-        notes: List<Note>
+        notes: List<Note>,
+        preserveLocationFor: Set<Long> = emptySet()
     ) {
-        deleteByOwnerEmail(ownerEmail)
-        if (notes.isNotEmpty()) {
-            insertAll(notes)
+        require(notes.all { it.ownerEmail == ownerEmail })
+        val existing = getByOwnerEmail(ownerEmail).associateBy { it.remoteId }
+        val replacements = notes.map { note ->
+            val remoteId = note.remoteId
+            mergeCachedNote(note, remoteId?.let(existing::get), remoteId != null && remoteId in preserveLocationFor)
         }
+        deleteByOwnerEmail(ownerEmail)
+        if (replacements.isNotEmpty()) insertAll(replacements)
     }
+}
+
+private fun mergeCachedNote(note: Note, cached: Note?, preserveLocation: Boolean): Note {
+    val record = note.copy(id = cached?.id ?: 0)
+    return if (preserveLocation) record.withLocation(cached?.cachedLocation()) else record
 }
