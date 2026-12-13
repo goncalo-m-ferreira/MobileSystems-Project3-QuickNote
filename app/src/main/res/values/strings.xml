@@ -19,6 +19,9 @@
     <string name="note_deleted">Note deleted.</string>
     <string name="note_saved">Note saved.</string>
     <string name="note_dictate">Dictate</string>
+    <string name="dictation_language_portuguese_portugal">Português (Portugal)</string>
+    <string name="dictation_language_english_united_kingdom">English (United Kingdom)</string>
+    <string name="dictation_language_polish_poland">Polski (Polska)</string>
     <string name="listening">Listening...</string>
     <string name="microphone_permission_required">Allow microphone access to dictate a note.</string>
     <string name="speech_not_available">Speech recognition is unavailable.</string>
