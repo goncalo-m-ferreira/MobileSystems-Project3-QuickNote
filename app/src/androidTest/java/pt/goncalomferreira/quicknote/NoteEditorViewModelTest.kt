@@ -1467,7 +1467,9 @@ class NoteEditorViewModelTest {
         val editor = locationEditor()
         acquireLocation = { reading() }
         acquire(editor)
-        awaitAddressIdle(editor)
+        withTimeout(5_000) {
+            editor.state.first { it.effectiveLocation == fix.copy(address = "Synthetic locality") }
+        }
         api.loseCreateResponse = true
         saveDraft(editor)
         assertTrue(editor.state.value.creationUncertain)

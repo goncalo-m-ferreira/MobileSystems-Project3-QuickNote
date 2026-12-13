@@ -25,6 +25,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -188,7 +189,9 @@ class NoteEditActivity : AppCompatActivity() {
         }
 
         locationPermissionLauncher = activityResultRegistry.register(
-            editor.locationPermissionKey, this, ActivityResultContracts.RequestMultiplePermissions()
+            editor.locationPermissionKey,
+            this,
+            locationPermissionContractForTest ?: ActivityResultContracts.RequestMultiplePermissions()
         ) {
             if (!isFinishing) editor.onLocationPermissionResult()
         }
@@ -908,6 +911,9 @@ class NoteEditActivity : AppCompatActivity() {
     internal companion object {
         @VisibleForTesting
         var locationAccessForTest: EditorLocationAccess? = null
+
+        @VisibleForTesting
+        var locationPermissionContractForTest: ActivityResultContract<Array<String>, Map<String, Boolean>>? = null
 
         @VisibleForTesting
         var addressResolverForTest: LocationAddressResolver? = null

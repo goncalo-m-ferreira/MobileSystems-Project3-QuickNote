@@ -17,6 +17,8 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.HorizontalScrollView
 import android.widget.LinearLayout
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.Insets
@@ -303,8 +305,20 @@ class NoteEditorLayoutTest {
 
             override fun onActivityResult(activity: Activity, requestCode: Int, resultCode: Int, data: Intent?) = false
         }
+        val platformContract = ActivityResultContracts.RequestMultiplePermissions()
+        val testContract = object : ActivityResultContract<Array<String>, Map<String, Boolean>>() {
+            // Keep the registry and permission delegate active when the installer pre-grants permissions.
+            override fun createIntent(context: Context, input: Array<String>): Intent =
+                platformContract.createIntent(context, input)
+
+            override fun parseResult(resultCode: Int, intent: Intent?): Map<String, Boolean> =
+                platformContract.parseResult(resultCode, intent)
+        }
         try {
-            onMain { ActivityCompat.setPermissionCompatDelegate(delegate) }
+            onMain {
+                ActivityCompat.setPermissionCompatDelegate(delegate)
+                NoteEditActivity.locationPermissionContractForTest = testContract
+            }
             withLocationEditor(permission = LocationPermissionState.NONE) { scenario, fake ->
                 lateinit var editor: NoteEditorViewModel
                 scenario.onActivity { activity ->
@@ -338,7 +352,10 @@ class NoteEditorLayoutTest {
                 assertEquals(1, fake.requests)
             }
         } finally {
-            onMain { ActivityCompat.setPermissionCompatDelegate(null) }
+            onMain {
+                NoteEditActivity.locationPermissionContractForTest = null
+                ActivityCompat.setPermissionCompatDelegate(null)
+            }
         }
     }
 
