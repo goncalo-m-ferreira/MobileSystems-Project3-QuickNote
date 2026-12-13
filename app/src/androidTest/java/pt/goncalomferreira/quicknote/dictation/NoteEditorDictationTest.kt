@@ -85,6 +85,7 @@ class NoteEditorDictationTest {
             NoteEditActivity.microphonePermissionContractForTest = null
             NoteEditActivity.microphonePermissionForTest = null
             NoteEditActivity.recognizerFactoryForTest = null
+            NoteEditActivity.recognitionTimeoutMillisForTest = null
             session.clearSession()
         }
         check(preferences.edit().clear().commit())
@@ -299,6 +300,37 @@ class NoteEditorDictationTest {
             assertEquals("Local draft", it.findViewById<EditText>(R.id.editTextConteudo).text.toString())
         }
         onView(withText(R.string.cancel)).inRoot(isDialog()).perform(click())
+    }
+
+    @Test
+    fun recogniserWithoutTerminalCallbackTimesOutAndCanBeRetried() = withEditor { editor ->
+        editor.onActivity {
+            NoteEditActivity.recognitionTimeoutMillisForTest = 0L
+            it.findViewById<EditText>(R.id.editTextConteudo).setText("Local draft")
+            it.findViewById<View>(R.id.buttonDitado).performClick()
+            assertFalse(it.findViewById<View>(R.id.buttonDitado).isEnabled)
+            assertFalse(it.findViewById<View>(R.id.buttonDictationLanguage).isEnabled)
+        }
+        // Drain the timeout posted to the main looper by the first attempt.
+        instrumentation.waitForIdleSync()
+        editor.onActivity {
+            val stalled = attempts.single()
+            assertCancelled(stalled)
+            val microphone = it.findViewById<View>(R.id.buttonDitado)
+            assertTrue(microphone.isEnabled)
+            assertTrue(it.findViewById<View>(R.id.buttonDictationLanguage).isEnabled)
+
+            NoteEditActivity.recognitionTimeoutMillisForTest = null
+            microphone.performClick()
+            stalled.result("Obsolete result")
+            stalled.error(SpeechRecognizer.ERROR_CLIENT)
+            assertFalse(microphone.isEnabled)
+            val next = attempts.last()
+            next.result("new result")
+            assertEquals("Local draft new result", it.findViewById<EditText>(R.id.editTextConteudo).text.toString())
+            assertEquals(1, next.destroys)
+            assertTrue(microphone.isEnabled)
+        }
     }
 
     @Test

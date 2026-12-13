@@ -9,6 +9,8 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.speech.SpeechRecognizer
 import android.util.LruCache
@@ -89,6 +91,14 @@ class NoteEditActivity : AppCompatActivity() {
     private var microphoneRequestInFlight = false
     private var dictationResumed = false
     private var recognition: DictationRecognizer? = null
+    private val recognitionHandler = Handler(Looper.getMainLooper())
+    private val recognitionTimeout = Runnable {
+        if (recognition != null) {
+            val showTimeout = canUseDictation()
+            cancelDictation()
+            if (showTimeout) toast(R.string.speech_recognition_timeout)
+        }
+    }
     private lateinit var editTextConteudo: EditText
     private lateinit var editTextTitulo: EditText
     private lateinit var buttonGuardar: Button
@@ -935,6 +945,10 @@ class NoteEditActivity : AppCompatActivity() {
         try {
             val attempt = recognizerFactoryForTest?.invoke(this) ?: AndroidDictationRecognizer(this)
             recognition = attempt
+            recognitionHandler.postDelayed(
+                recognitionTimeout,
+                recognitionTimeoutMillisForTest ?: RECOGNITION_TIMEOUT_MILLIS
+            )
             updateDictationControls()
             attempt.start(
                 dictationIntent(language),
@@ -963,6 +977,7 @@ class NoteEditActivity : AppCompatActivity() {
     private fun finishRecognition(attempt: DictationRecognizer): Boolean {
         if (recognition !== attempt) return false
         val canApplyResult = canUseDictation()
+        recognitionHandler.removeCallbacks(recognitionTimeout)
         recognition = null
         attempt.destroy()
         updateDictationControls()
@@ -970,6 +985,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun cancelDictation() {
+        recognitionHandler.removeCallbacks(recognitionTimeout)
         pendingDictation = null
         // The permission dialog still owns its result, even if its dictation action was abandoned.
         val attempt = recognition
@@ -1012,6 +1028,10 @@ class NoteEditActivity : AppCompatActivity() {
 
     internal companion object {
         private const val MICROPHONE_REQUEST_IN_FLIGHT = "microphoneRequestInFlight"
+        private const val RECOGNITION_TIMEOUT_MILLIS = 60_000L
+
+        @VisibleForTesting
+        var recognitionTimeoutMillisForTest: Long? = null
 
         @VisibleForTesting
         var recognizerFactoryForTest: ((Context) -> DictationRecognizer)? = null

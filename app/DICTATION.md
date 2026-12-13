@@ -41,3 +41,30 @@ On 13 December 2026, `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :a
 The first connected run recorded seven dialog focus timeouts while the emulator's System UI error dialog held focus. After restarting System UI, the second run had one new lifecycle test failure because Espresso could not tap the partially visible toolbar Back button. The lifecycle test now uses Android's Back action. The existing location permission and address tests passed the final run.
 
 Physical-device verification remains outstanding for live Portuguese, English and Polish dictation, real microphone prompts, provider-specific language errors and keyboard behaviour.
+
+## Task 3 review
+
+A recognition attempt expires after 60 seconds if the service has delivered neither a final result nor an error. The editor cancels and releases the recogniser, restores the dictation controls when the editor is available, and ignores results that arrive afterwards. A timeout does not retry or change the language.
+
+Dictation requires a compatible installed recognition service. Supported languages and offline models vary by service and device. Depending on the provider and its configuration, recognition may depend on a network connection and the installed service may send microphone audio to remote servers for processing. QuickNote does not record audio files or log recognised text. [Android SpeechRecognizer reference](https://developer.android.com/reference/android/speech/SpeechRecognizer)
+
+### Task 3 verification
+
+On 13 December 2026, `.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest --console=plain` exited with code 0 on the isolated disposable API 35 emulator. The final XML records 147 tests, 0 failures, 0 errors and 0 skipped. The total includes all 146 previous tests and one new test that simulates a silent recogniser, checks release and control recovery, and rejects late callbacks during a subsequent attempt. The JVM test task reported `NO-SOURCE`.
+
+### Deferred physical-device checklist
+
+| ID | Status | Steps | Expected result |
+| --- | --- | --- | --- |
+| DIC-01 | PENDING | On a fresh installation, confirm PT is displayed. Tap the microphone and dictate a short European Portuguese sentence. | The Portuguese result is appended once and the draft stays open. |
+| DIC-02 | PENDING | Confirm English (United Kingdom), then dictate a short British English sentence. | EN stays selected and the British English result is appended once. |
+| DIC-03 | PENDING | Confirm Polski (Polska), then dictate a short Polish sentence. | PL stays selected and the Polish result is appended once. |
+| DIC-04 | PENDING | Start with EN, choose PL and cancel. Reopen, confirm PL, relaunch the app and sign out and back in. | Cancel keeps EN. Confirming changes the label to PL and persists it across relaunch and sign-in. Selection alone neither prompts for microphone access nor dirties the draft. |
+| DIC-05 | PENDING | Revoke microphone access. Tap the microphone, deny the request, then grant access on a later tap or in system settings. | Denial leaves the draft unchanged and restores the controls. A later permitted tap starts dictation in the chosen language. |
+| DIC-06 | PENDING | Try silence, a provider without support for the selected language or model, and a network interruption with a network-dependent provider. | The editor reports the error or times out, restores controls and keeps the selected language and existing text. |
+| DIC-07 | PENDING | Type a prefix, start dictation, edit the draft while listening, then dictate again. | Latest manual text and prior dictated text remain intact. Each completed attempt appends one result. |
+| DIC-08 | PENDING | While listening, background and return to the app. Repeat while rotating to recreate the editor. | The draft survives, the old attempt is released, late results are ignored and recording does not restart. |
+| DIC-09 | PENDING | Begin dictation, then use an available conflicting action such as location, camera, gallery, viewing an attachment, Save, or Back to the discard confirmation. | The editor action remains usable. Dictation is cancelled and a late result cannot write into the draft or alter the discard decision. |
+| DIC-10 | PENDING | Dictate into a draft, save it manually, and reopen it. | The saved note contains the dictated text exactly once. Dictation alone does not save it. |
+| DIC-11 | PENDING | Check a narrow phone in portrait and landscape with the keyboard shown and hidden. Navigate with TalkBack. | The microphone, selector and Save remain accessible without overlap. TalkBack announces the full selected language. |
+| DIC-12 | PENDING | Start dictation, then invalidate or replace the session in the validation environment. Repeat with the same account. | The obsolete editor closes and releases recognition. Late results do not alter any draft, and the language preference is retained. |
