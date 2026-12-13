@@ -19,10 +19,21 @@
     <string name="note_deleted">Note deleted.</string>
     <string name="note_saved">Note saved.</string>
     <string name="note_dictate">Dictate</string>
+    <string name="dictation_language_portuguese_portugal">Português (Portugal)</string>
+    <string name="dictation_language_english_united_kingdom">English (United Kingdom)</string>
+    <string name="dictation_language_polish_poland">Polski (Polska)</string>
     <string name="listening">Listening...</string>
     <string name="microphone_permission_required">Allow microphone access to dictate a note.</string>
     <string name="speech_not_available">Speech recognition is unavailable.</string>
     <string name="speech_recognition_error">Could not recognise your speech.</string>
+    <string name="speech_recognition_timeout">Speech recognition took too long. Tap the microphone to try again.</string>
+    <string name="speech_language_not_supported">The speech recogniser does not support the selected language.</string>
+    <string name="speech_language_unavailable">The selected dictation language is currently unavailable.</string>
+    <string name="speech_no_match">No speech was recognised.</string>
+    <string name="speech_network_error">Speech recognition could not connect. Check your internet connection.</string>
+    <string name="dictation_language_title">Dictation language</string>
+    <string name="dictation_language_short">%1$s ▾</string>
+    <string name="dictation_language_description">Dictation language: %1$s</string>
     <string name="back_button_desc">Back</string>
 
     <!-- About -->
