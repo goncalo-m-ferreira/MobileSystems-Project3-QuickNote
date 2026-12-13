@@ -1,0 +1,77 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Opt-in styles. Apply these on individual views. -->
+    <style name="ShapeAppearance.QuickNote.Editorial.Button" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/editorial_button_radius</item>
+    </style>
+
+    <style name="ShapeAppearance.QuickNote.Editorial.Input" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/editorial_input_radius</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.PrimaryButton" parent="Widget.Material3.Button">
+        <item name="android:textAppearance">@style/TextAppearance.QuickNote.Editorial.Action</item>
+        <item name="android:textColor">@color/editorial_primary_content</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:minWidth">@dimen/editorial_touch_target</item>
+        <item name="android:minHeight">@dimen/editorial_touch_target</item>
+        <item name="android:paddingStart">@dimen/editorial_space_16</item>
+        <item name="android:paddingEnd">@dimen/editorial_space_16</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:elevation">@dimen/editorial_elevation</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.QuickNote.Editorial.Button</item>
+        <item name="shapeAppearanceOverlay">@null</item>
+        <item name="backgroundTint">@color/editorial_primary_fill</item>
+        <item name="strokeColor">@color/editorial_primary_outline</item>
+        <item name="strokeWidth">@dimen/editorial_focus_stroke</item>
+        <item name="rippleColor">#26FFFFFF</item>
+        <item name="iconTint">@color/editorial_primary_content</item>
+        <item name="iconSize">@dimen/editorial_icon_size</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.SecondaryButton" parent="Widget.Material3.Button.OutlinedButton">
+        <item name="android:textAppearance">@style/TextAppearance.QuickNote.Editorial.Action</item>
+        <item name="android:textColor">@color/editorial_secondary_content</item>
+        <item name="android:textAllCaps">false</item>
+        <item name="android:letterSpacing">0</item>
+        <item name="android:minWidth">@dimen/editorial_touch_target</item>
+        <item name="android:minHeight">@dimen/editorial_touch_target</item>
+        <item name="android:paddingStart">@dimen/editorial_space_16</item>
+        <item name="android:paddingEnd">@dimen/editorial_space_16</item>
+        <item name="android:insetTop">0dp</item>
+        <item name="android:insetBottom">0dp</item>
+        <item name="android:elevation">@dimen/editorial_elevation</item>
+        <item name="android:stateListAnimator">@null</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.QuickNote.Editorial.Button</item>
+        <item name="shapeAppearanceOverlay">@null</item>
+        <item name="backgroundTint">@color/editorial_secondary_fill</item>
+        <item name="strokeColor">@color/editorial_control_outline</item>
+        <item name="strokeWidth">@dimen/editorial_divider_height</item>
+        <item name="rippleColor">#262D6A4F</item>
+        <item name="iconTint">@color/editorial_secondary_content</item>
+        <item name="iconSize">@dimen/editorial_icon_size</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.Input" parent="Widget.Material3.TextInputLayout.OutlinedBox">
+        <item name="shapeAppearance">@style/ShapeAppearance.QuickNote.Editorial.Input</item>
+        <item name="shapeAppearanceOverlay">@null</item>
+        <item name="boxBackgroundColor">@color/quicknote_surface</item>
+        <item name="boxStrokeColor">@color/editorial_control_outline</item>
+        <item name="boxStrokeErrorColor">@color/quicknote_error</item>
+        <item name="boxStrokeWidth">@dimen/editorial_divider_height</item>
+        <item name="boxStrokeWidthFocused">@dimen/editorial_focus_stroke</item>
+        <item name="android:textColorHint">@color/quicknote_text_secondary</item>
+        <item name="hintTextColor">@color/quicknote_green_action</item>
+        <item name="errorTextColor">@color/quicknote_error</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.InputText" parent="Widget.Material3.TextInputEditText.OutlinedBox">
+        <item name="android:textAppearance">@style/TextAppearance.QuickNote.Editorial.Body</item>
+        <item name="android:minHeight">@dimen/editorial_touch_target</item>
+    </style>
+</resources>

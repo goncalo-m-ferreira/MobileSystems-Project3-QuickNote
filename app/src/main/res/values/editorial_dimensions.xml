@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <dimen name="editorial_space_4">4dp</dimen>
+    <dimen name="editorial_space_8">8dp</dimen>
+    <dimen name="editorial_space_12">12dp</dimen>
+    <dimen name="editorial_space_16">16dp</dimen>
+    <dimen name="editorial_space_20">20dp</dimen>
+    <dimen name="editorial_space_24">24dp</dimen>
+    <dimen name="editorial_space_32">32dp</dimen>
+    <dimen name="editorial_screen_margin">@dimen/editorial_space_20</dimen>
+    <dimen name="editorial_touch_target">48dp</dimen>
+    <dimen name="editorial_icon_size">24dp</dimen>
+    <dimen name="editorial_button_radius">6dp</dimen>
+    <dimen name="editorial_input_radius">4dp</dimen>
+    <dimen name="editorial_divider_height">1dp</dimen>
+    <dimen name="editorial_focus_stroke">2dp</dimen>
+    <dimen name="editorial_elevation">0dp</dimen>
+</resources>

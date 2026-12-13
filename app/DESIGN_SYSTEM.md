@@ -1,0 +1,126 @@
+# QuickNote Editorial
+
+QuickNote 2.0 · Mobile Systems · Bialystok University of Technology
+
+Gonçalo Ferreira (97574) · Pedro Cortesão (97575)
+
+Task 1 adds an opt-in foundation for the existing Kotlin, Android XML, AppCompat and Material Components UI. The baseline was the clean `feat/ui-redesign` branch at `e37e8e6`. Apply these resources view by view. The app theme and its night qualifier both retain `Theme.Material3.Light.NoActionBar`.
+
+## Visual audit
+
+| Area | Baseline findings |
+| --- | --- |
+| Palette and typography | The nine approved colours already exist in `colors.xml`. Main text and Forest actions have good contrast. Border has very low contrast as the sole input outline. The system typeface is set indirectly through the theme. Labels, headings and buttons specify a mix of sizes and weights inline, with screen headings at 22, 24, 26 or 28sp. |
+| Dashboard and note rows | The 52dp search field has a 26dp radius and a Mint fill. The pill-shaped New note action has a matching 26dp radius. Each note row adds a 16dp rounded card, 1dp border, 1dp shadow, repeated Fresh green note icon and 16dp content padding. The title, date and excerpt already give each note a useful reading order. |
+| Headers and actions | Back, profile and delete controls use different shapes and sizes. The dashboard has About and New note at the bottom. The editor uses a tonal microphone, a text-based language chevron and a 16dp rounded Save button with 2dp elevation. Mixed filled glyphs and outlined symbols weaken consistency across toolbars and menus. |
+| Login and registration | The baseline preserves a clear wordmark and primary action. Fields use hint-only labels, 16dp corners and pale borders. The 16dp submit button, 20–36dp gaps and centred account links create competing groupings. Check label persistence, validation, password masking, IME resizing and wrapping during migration. |
+| Account | A rounded bordered profile card contains another pair of rounded fields, including a read-only email presented like an input. The title is 26sp and the save treatment differs from authentication. Long names and addresses need space to wrap. |
+| About | Four 16dp bordered cards repeat a green section icon. Author portraits add another rounded container. The scrolled capture shows the tall technology list and long references. Preserve the course credits, portraits and references while flattening the section structure and providing heading semantics. |
+| Editor | The scrollable white writing panel and title both use `bg_note_input` with a 16dp radius and border. The inner title looks like a second form. The body, location and attachments share the scroll area, with Save and dictation outside it. Location status and attachment tools can take over a short viewport. Protect focus, reading order, live status and IME access while reducing visual chrome. |
+| Attachment thumbnails | The 72dp tinted thumbnail tiles, 12sp text and separate retry/remove actions compete with document content in busy states. Preserve existing screen-reader labels, scroll, retry, remove and preview access. |
+| Photo viewer | The black canvas, white dismiss and paging controls, loading and retry states serve an immersive image viewer. Existing 48dp controls are worth keeping. Check contrast and focus against both dark chrome and bright photos when replacing glyphs. |
+| Dialogs | The editor uses standard alert layouts for destructive actions, retry and discard, with some action colours overridden by the activity. Dictation uses a choice dialog. Default theme attributes and action hierarchy can differ from adjacent screens. Scope any later dialog styling to the dialog that adopts it. |
+| Launcher | Legacy and round WebP assets are provided by density. The adaptive icon uses Fresh green and a raster foreground shared with its monochrome layer. The sheet, ruled lines and lightning bolt form the current mark. Inspect themed and small launcher masks before deciding whether a simplified monochrome asset is warranted. |
+
+### Regression contracts
+
+- `NoteEditorLayoutTest` verifies 48dp targets, non-overlap, scroll reachability, wrapping and absence of language-label ellipsis in portrait, landscape and simulated IME viewports. It also checks the location accessibility heading, visibility and disabled states, IME line modes and system-bar appearance during viewer recreation. These protect usable layout and behaviour.
+- The same test explicitly pins current camera, gallery and refresh colours to existing resources, and tests the current exact bottom inset plus padding equation. These assertions couple to presentation. Preserve them in Task 1. When a screen intentionally adopts new tokens, keep equivalent checks for disabled and enabled affordance, readability and safe placement.
+- `NoteEditorDictationTest` exercises selector labels and descriptions, chosen language, dialog confirmation and cancellation, and control availability through lifecycle changes. Preserve those semantics, including readable language labels if the current text chevron becomes an icon.
+- `ZoomableImageViewTest` checks image fit, centring, zoom and pan bounds, gesture arbitration and viewport changes. Those are viewer behaviour. `PhotoViewerViewModelTest` covers viewer state transitions. Status text and dialog visibility checks also protect user-visible feedback. No screenshot-golden comparison was found in the instrumented suite.
+
+## Design principles
+
+Use flat Paper or Surface backgrounds, with Ink headings and whitespace to mark groups. Use thin horizontal separators within lists, and reserve outlined containers for inputs and interactive boundaries. Use one visually strongest action per context. Use green to express action, focus or useful status. Prefer sentence case and literal, descriptive labels. Keep short uppercase section labels optional. Use icons for identifiable actions, with text when the meaning needs explanation.
+
+### Palette and contrast
+
+The existing colour IDs are the source of truth. Apply the `editorial_*` selectors on the new widgets for state-specific roles.
+
+| Role | Value | Use |
+| --- | --- | --- |
+| Forest | `#2D6A4F` | Primary fill, secondary action text, focus and meaningful icons |
+| Fresh | `#52B788` | Decorative accent and existing brand assets |
+| Mint | `#E9F7EF` | Optional selected or tonal surface with Forest or Ink content |
+| Paper | `#F8FBF9` | App canvas and inactive secondary fill |
+| Surface | `#FFFFFF` | Input or clean content surface, plus inverse primary labels |
+| Ink | `#17221D` | Titles, body and default vector stroke |
+| Graphite | `#4A5750` | Supporting text, input/outlined button boundaries and disabled labels |
+| Border | `#DDE9E2` | Decorative separators and inactive fill |
+| Error | `#A62626` | Validation and destructive action, paired with a label or icon |
+
+Ratios below use WCAG relative luminance, rounded to two decimals. The design targets 4.5:1 for ordinary text and 3:1 for meaningful control boundaries, focus cues and icons.
+
+| Pair | Ratio | Intended use |
+| --- | --- | --- |
+| Ink on Paper / Surface | 15.71 / 16.37 | Body and headings |
+| Graphite on Paper / Surface | 7.28 / 7.58 | Secondary text and actionable outlines |
+| Surface on Forest | 6.39 | Primary action text, icons and focus stroke |
+| Forest on Paper / Mint | 6.13 / 5.79 | Action text and selected indicators |
+| Error on Paper / Surface | 6.89 / 7.18 | Errors |
+| Graphite on Border / Paper | 6.07 / 7.28 | Legible inactive content |
+| Fresh on Surface / Paper | 2.47 / 2.37 | Decoration |
+| Border on Surface / Paper | 1.25 / 1.20 | Decorative rules only |
+| Mint on Surface | 1.10 | Selected fill, paired with a check, label or announced selected state |
+
+### Typography
+
+`TextAppearance.QuickNote.Editorial.*` styles are explicit and use scalable `sp`. The app's current system typeface remains its default. Plex Sans uses static TrueType files. Framework XML fonts are supported from API 26, with app and framework attributes in the bundled family for AppCompat (API 24–25). The style resources reference the intended weight directly for consistent weight selection on older Android versions. Apply with AppCompat or Material text views and retain Android's system glyph fallback. Test non-Latin user content separately from English, Portuguese and Polish UI labels. IBM Plex Mono is deferred because the current metadata requires no monospaced treatment. [Android font resources](https://developer.android.com/develop/ui/views/text-and-emoji/fonts-in-xml)
+
+| Text role | Size | Weight |
+| --- | --- | --- |
+| Wordmark | 32sp | SemiBold 600 |
+| Screen title | 28sp | SemiBold 600 |
+| Editor title | 26sp | SemiBold 600 |
+| Note row title | 17sp | Medium 500 |
+| Body, including field input | 16sp | Regular 400 |
+| Actions | 14sp | Medium 500 |
+| Secondary | 13sp | Regular 400 |
+| Metadata | 12sp | Regular 400 |
+
+### Spacing, shapes and components
+
+- Use `editorial_space_*` for 4, 8, 12, 16, 20, 24 and 32dp. Use `editorial_screen_margin` (20dp) inside safe system insets. Keep text containers at `wrap_content` where possible, with minimum sizes for controls.
+- `Widget.QuickNote.Editorial.PrimaryButton` and `.SecondaryButton` use a 6dp shape, 48dp minimum targets, 14sp action text and zero elevation. The primary is Forest with white content. The secondary uses a single functional outline and Forest content.
+- `Widget.QuickNote.Editorial.Input` is a Material outlined `TextInputLayout` with a 4dp shape. Pair it with `.InputText` on its `TextInputEditText` and supply a persistent field label. In the editor, style the writing fields directly as editorial text instead of boxing every paragraph or title.
+- `editorial_divider` is a 1dp Border rule. Use 0dp elevation on ordinary surfaces. Allow sensible cropping radii for portraits and thumbnails and familiar geometry for modal surfaces.
+- `ic_editorial_*` vectors are 24dp with a 24-unit viewport and two-unit round strokes. Place them within independently sized targets of at least 48 by 48dp. Tint for context, including white on the viewer. Mirror navigation back for RTL.
+
+### Interaction and accessibility
+
+- Provide visible keyboard focus. Primary controls use a white inner stroke on Forest. Secondary controls use a contrasting outline and Material focus feedback. Inputs use a 2dp Forest focus outline, with Error for invalid input. Show a text error and preserve accessible field association.
+- Keep ripple feedback for press, Forest content and an explicit state cue for selection, and a quiet fill with Graphite content for disabled controls. Set enabled, checked and selected state through the view APIs so services can announce it.
+- Label icon-only actions and announce changes to save, location, dictation and attachment status. Give sections logical headings. Use clear focus traversal, RTL-aware start/end spacing and semantic groups. Exclude purely decorative icons from the accessibility tree.
+- Verify 48dp controls, wrapping at 200% font size, TalkBack, keyboard and switch navigation, small width, landscape, IME resizing and system bars in each migration. Prefer reflow to shrinking labels. Keep status text and feedback in its relevant section.
+
+### Assets
+
+- IBM Plex Sans from the upstream `IBM-Plex-Sans.zip` asset in the [IBM Plex v6.4.0 release](https://github.com/IBM/plex/releases/tag/v6.4.0) (tag commit `383c681`). The complete static Regular, Medium and SemiBold TTFs are 200,500, 202,460 and 202,632 bytes respectively (605,592 bytes total). The [SIL Open Font License 1.1](https://github.com/IBM/plex/blob/v6.4.0/LICENSE.txt) and IBM copyright notice are packaged in `app/src/main/assets/licenses/ibm-plex.txt`.
+- Fifteen icons from [Lucide v0.468.0](https://github.com/lucide-icons/lucide/tree/0.468.0/icons), covering dashboard (search, plus, user), navigation (arrow-left, info, log-out, x), and editor (mic, camera, image, map-pin, external-link, trash-2, check and chevron-down). SVG paths were preserved and circles, lines, polylines and a rounded rectangle were expressed as equivalent path commands. The packaged `lucide.txt` retains the pinned [Lucide ISC notice](https://github.com/lucide-icons/lucide/blob/0.468.0/LICENSE) and the [Feather MIT notice](https://github.com/feathericons/feather/blob/v4.29.2/LICENSE). No icon library is required at runtime.
+
+## Baseline captures
+
+Captured from the clean baseline APK on the isolated API 35 `QuickNote_Task5_1_API_35` emulator, at its default 1080 × 2400 resolution, before adding resources. Auth fields are blank. About shows the app's built-in course credits. No form was submitted.
+
+- Login at `C:/Users/gomim/AppData/Local/Temp/QuickNote-Editorial-e37e8e6-5580/baseline/01-login.png`
+- Registration at `C:/Users/gomim/AppData/Local/Temp/QuickNote-Editorial-e37e8e6-5580/baseline/02-registration.png`
+- About at `C:/Users/gomim/AppData/Local/Temp/QuickNote-Editorial-e37e8e6-5580/baseline/03-about.png`
+- About, scrolled at `C:/Users/gomim/AppData/Local/Temp/QuickNote-Editorial-e37e8e6-5580/baseline/04-about-scrolled.png`
+
+Main, Note editor and Account require a session, and no sanctioned offline login or seeded preview was available. Populated and empty dashboard, saved-text editor, location/attachment editor and Account are documented from XML and activity code. Capture their fixtures in later tasks using an authorised local or test backend.
+
+## Verification
+
+The debug build and original 147-test Android suite passed on the isolated API 35 emulator. The Android test XML records 147 tests with zero failures, errors or skips. The JVM test task reported `NO-SOURCE`.
+
+A separate, temporary Android probe loaded and rendered all 15 vectors. It resolved Plex weights 400, 500 and 600, checked system fallback for a CJK character outside the bundled font, and checked that a 200% font scale increased text size and reflowed the sample paragraph. The three original TTFs were also checked directly for printable ASCII and Portuguese and Polish accented glyph coverage. API 24–25 compatibility follows the AppCompat resource path and remains to be exercised on-device. Font scaling and assistive-technology checks are still required on each migrated screen.
+
+## Migration sequence
+
+1. **Dashboard.** Align Notes and the account action, simplify search with a persistent accessible label and use a flat, tappable list. Make titles primary, excerpts readable and timestamps quiet. Remove the repeated note glyph. Use dividers as row boundaries and a simple empty message with New note. Preserve filtering, opening, account access and the difference between no notes and no matches.
+2. **Editor.** Open a quiet writing surface with the title and body as the document. Use compact top navigation and a restrained bottom action area for dictation language, recording and Save. Place Location and Attachments after the document with headings, short status messages and rules. Keep acquisition, cancellation, retry, undo, map launch, sync, draft protection and keyboard reachability.
+3. **Authentication.** Keep a strong wordmark and one form title. Use persistent labels, explicit error/support text and one primary submit action. Keep About and the link between sign-in and registration discoverable.
+4. **Account and About.** Use orderly headings and information rows. Present email as read-only information, give the editable name a proper label, and keep Save distinct. Group course credits, people, technologies and references into simple sections. Keep author images as supporting content.
+5. **Attachment strip, viewer and dialogs.** Refine thumbnail and state hierarchy. Retain the dark immersive viewer and existing zoom, swipe, dismiss and recovery interactions. Audit alert choices, destructive verbs and colours as each dialog moves over. Keep the launcher mark until a small-size and themed variant review.
+
+Validate layouts before any screen-wide typography rollout. Decide the final launcher monochrome treatment, long-title wrapping, and compact editor action placement with real fixture screens. Physical-device validation of location and dictation remains pending.
