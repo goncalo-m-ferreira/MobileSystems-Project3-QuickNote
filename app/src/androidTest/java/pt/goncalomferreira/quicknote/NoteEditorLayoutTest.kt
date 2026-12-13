@@ -561,6 +561,7 @@ class NoteEditorLayoutTest {
     fun saveAndAttachmentControlsFitPortraitLandscapeAndKeyboardViewports() = onMain {
         verifyViewport(320, 740, 0)
         verifyViewport(390, 740, 0)
+        verifyViewport(320, 740, 300)
         verifyViewport(720, 340, 0)
         verifyViewport(720, 340, 170)
     }
@@ -637,6 +638,25 @@ class NoteEditorLayoutTest {
         (root as android.view.ViewGroup).offsetDescendantRectToMyCoords(save, saveBounds)
         assertTrue(save.height >= dp(48))
         assertTrue(saveBounds.bottom <= root.height - root.paddingBottom)
+
+        val microphone = root.findViewById<View>(R.id.buttonDitado)
+        val language = root.findViewById<TextView>(R.id.buttonDictationLanguage).also {
+            it.text = root.context.getString(R.string.dictation_language_short, "EN")
+        }
+        root.measure(
+            View.MeasureSpec.makeMeasureSpec(dp(widthDp), View.MeasureSpec.EXACTLY),
+            View.MeasureSpec.makeMeasureSpec(dp(heightDp), View.MeasureSpec.EXACTLY)
+        )
+        root.layout(0, 0, dp(widthDp), dp(heightDp))
+        assertTrue(microphone.right <= language.left && language.right <= save.left)
+        for (action in listOf(microphone, language, save)) {
+            val bounds = Rect(0, 0, action.width, action.height)
+            (root as android.view.ViewGroup).offsetDescendantRectToMyCoords(action, bounds)
+            assertTrue(action.width >= dp(48) && action.height >= dp(48))
+            assertTrue(bounds.left >= root.paddingLeft && bounds.right <= root.width - root.paddingRight)
+            assertTrue(bounds.top >= root.paddingTop && bounds.bottom <= root.height - root.paddingBottom)
+        }
+        assertEquals(0, language.layout.getEllipsisCount(0))
 
         val vertical = root.findViewById<NestedScrollView>(R.id.layoutConteudoContainer)
         assertTrue(vertical.height > 0)

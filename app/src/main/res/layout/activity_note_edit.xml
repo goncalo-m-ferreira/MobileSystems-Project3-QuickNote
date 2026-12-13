@@ -419,6 +419,22 @@
             app:layout_constraintTop_toTopOf="parent" />
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/buttonDictationLanguage"
+            style="@style/Widget.Material3.Button.TextButton"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="4dp"
+            android:minWidth="56dp"
+            android:minHeight="48dp"
+            android:paddingHorizontal="6dp"
+            android:textAllCaps="false"
+            android:textColor="@color/quicknote_attachment_action"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintStart_toEndOf="@id/buttonDitado"
+            app:layout_constraintTop_toTopOf="parent"
+            tools:text="PT ▾" />
+
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/buttonGuardar"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -435,6 +451,9 @@
             app:icon="@drawable/ic_save"
             app:iconTint="@color/white"
             app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constrainedWidth="true"
+            app:layout_constraintHorizontal_bias="1"
+            app:layout_constraintStart_toEndOf="@id/buttonDictationLanguage"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 

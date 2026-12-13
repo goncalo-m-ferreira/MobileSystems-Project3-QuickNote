@@ -1,6 +1,7 @@
 package pt.goncalomferreira.quicknote
 
 import android.Manifest
+import android.content.Context
 import android.content.Intent
 import android.content.res.Resources
 import android.content.pm.PackageManager
@@ -9,8 +10,6 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.util.LruCache
 import android.view.View
@@ -66,6 +65,12 @@ import pt.goncalomferreira.quicknote.attachments.decodeAttachment
 import pt.goncalomferreira.quicknote.attachments.downloadAttachmentThumbnail
 import pt.goncalomferreira.quicknote.auth.SessionManager
 import pt.goncalomferreira.quicknote.data.AppDatabase
+import pt.goncalomferreira.quicknote.dictation.AndroidDictationRecognizer
+import pt.goncalomferreira.quicknote.dictation.DictationLanguage
+import pt.goncalomferreira.quicknote.dictation.DictationPreferences
+import pt.goncalomferreira.quicknote.dictation.DictationRecognizer
+import pt.goncalomferreira.quicknote.dictation.dictationErrorMessage
+import pt.goncalomferreira.quicknote.dictation.dictationIntent
 import pt.goncalomferreira.quicknote.location.AndroidLocationAddressResolver
 import pt.goncalomferreira.quicknote.location.FusedDeviceLocationProvider
 import pt.goncalomferreira.quicknote.location.LocationAddressResolver
@@ -77,12 +82,19 @@ import java.io.File
 
 class NoteEditActivity : AppCompatActivity() {
 
-    private var speechRecognizer: SpeechRecognizer? = null
+    private data class PendingDictation(val language: DictationLanguage, var granted: Boolean? = null)
+
+    private lateinit var dictationPreferences: DictationPreferences
+    private var pendingDictation: PendingDictation? = null
+    private var microphoneRequestInFlight = false
+    private var dictationResumed = false
+    private var recognition: DictationRecognizer? = null
     private lateinit var editTextConteudo: EditText
     private lateinit var editTextTitulo: EditText
     private lateinit var buttonGuardar: Button
     private lateinit var buttonEliminar: Button
     private lateinit var buttonDitado: Button
+    private lateinit var buttonDictationLanguage: Button
     private lateinit var buttonCamera: Button
     private lateinit var buttonGallery: Button
     private lateinit var refreshButton: Button
@@ -116,10 +128,12 @@ class NoteEditActivity : AppCompatActivity() {
     )
 
     private val requestPermissionLauncher = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
+        microphonePermissionContractForTest ?: ActivityResultContracts.RequestPermission()
     ) { isGranted ->
-        if (isGranted) startDictation()
-        else toast(R.string.microphone_permission_required)
+        microphoneRequestInFlight = false
+        pendingDictation?.granted = isGranted
+        completeMicrophonePermission()
+        updateDictationControls()
     }
 
     private lateinit var locationPermissionLauncher: ActivityResultLauncher<Array<String>>
@@ -210,6 +224,8 @@ class NoteEditActivity : AppCompatActivity() {
                 )))
         })[PhotoViewerViewModel::class.java]
 
+        dictationPreferences = DictationPreferences(context)
+        microphoneRequestInFlight = savedInstanceState?.getBoolean(MICROPHONE_REQUEST_IN_FLIGHT) ?: false
         textInitialized = savedInstanceState?.getBoolean("textInitialized") ?: false
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
         setContentView(R.layout.activity_note_edit)
@@ -223,6 +239,8 @@ class NoteEditActivity : AppCompatActivity() {
         buttonGuardar = findViewById(R.id.buttonGuardar)
         buttonEliminar = findViewById(R.id.buttonEliminar)
         buttonDitado = findViewById(R.id.buttonDitado)
+        buttonDictationLanguage = findViewById(R.id.buttonDictationLanguage)
+        updateDictationLanguageLabel()
         buttonCamera = findViewById(R.id.buttonCamera)
         buttonGallery = findViewById(R.id.buttonGallery)
         refreshButton = findViewById(R.id.attachmentRefresh)
@@ -232,22 +250,31 @@ class NoteEditActivity : AppCompatActivity() {
             override fun handleOnBackPressed() = requestLeave()
         })
         buttonDitado.setOnClickListener { checkSpeechAndStart() }
+        buttonDictationLanguage.setOnClickListener { showDictationLanguages() }
         buttonCamera.setOnClickListener { launchCamera() }
         buttonGallery.setOnClickListener { launchGallery() }
         buttonGuardar.setOnClickListener { saveNote() }
         ViewCompat.setAccessibilityHeading(findViewById(R.id.locationHeading), true)
         findViewById<View>(R.id.locationRequest).setOnClickListener {
             if (editor.canRequestLocation()) {
-                speechRecognizer?.destroy()
-                speechRecognizer = null
+                cancelDictation()
                 if (editor.requestLocation(showLocationPermissionRationale())) launchLocationPermission()
             }
         }
-        findViewById<View>(R.id.locationRemove).setOnClickListener { editor.removeLocation() }
-        findViewById<View>(R.id.locationUndo).setOnClickListener { editor.undoLocationChange() }
+        findViewById<View>(R.id.locationRemove).setOnClickListener {
+            cancelDictation()
+            editor.removeLocation()
+        }
+        findViewById<View>(R.id.locationUndo).setOnClickListener {
+            cancelDictation()
+            editor.undoLocationChange()
+        }
         findViewById<View>(R.id.locationFindAddress).setOnClickListener {
             if (editor.state.value.location.addressLookup == EditorAddressLookup.FINDING) editor.cancelAddressLookup()
-            else editor.findAddress()
+            else {
+                cancelDictation()
+                editor.findAddress()
+            }
         }
         findViewById<View>(R.id.locationOpenMaps).setOnClickListener { openMaps() }
         findViewById<View>(R.id.locationCancel).setOnClickListener { editor.cancelLocation() }
@@ -256,10 +283,12 @@ class NoteEditActivity : AppCompatActivity() {
         }
         findViewById<View>(R.id.locationSettings).setOnClickListener {
             if (editor.canInteract()) {
+                cancelDictation()
                 startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
             }
         }
         buttonEliminar.setOnClickListener {
+            cancelDictation()
             AlertDialog.Builder(this)
                 .setTitle(R.string.delete_note)
                 .setMessage(R.string.delete_note_confirmation)
@@ -293,15 +322,22 @@ class NoteEditActivity : AppCompatActivity() {
 
     override fun onPostResume() {
         super.onPostResume()
+        dictationResumed = true
         if (::editor.isInitialized && !isFinishing) editor.onEditorResumed()
+        if (::buttonDictationLanguage.isInitialized) updateDictationLanguageLabel()
+        completeMicrophonePermission()
+        updateDictationControls()
     }
 
     override fun onPause() {
+        dictationResumed = false
+        if (recognition != null) cancelDictation()
         if (::editor.isInitialized) editor.onEditorPaused()
         super.onPause()
     }
 
     override fun onStop() {
+        cancelDictation()
         if (::editor.isInitialized) editor.onEditorStopped(isChangingConfigurations)
         super.onStop()
     }
@@ -320,10 +356,12 @@ class NoteEditActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("textInitialized", textInitialized)
+        outState.putBoolean(MICROPHONE_REQUEST_IN_FLIGHT, microphoneRequestInFlight)
     }
 
     private fun launchCamera() {
         val file = editor.beginCapture() ?: return
+        cancelDictation()
         try {
             val uri = FileProvider.getUriForFile(this, "${packageName}.fileprovider", file)
             takePictureLauncher.launch(uri)
@@ -334,6 +372,7 @@ class NoteEditActivity : AppCompatActivity() {
 
     private fun launchGallery() {
         val mode = editor.beginGallerySelection() ?: return
+        cancelDictation()
         val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
         try {
             when (mode) {
@@ -372,15 +411,18 @@ class NoteEditActivity : AppCompatActivity() {
             editTextConteudo.error = getString(R.string.note_content_required)
             return
         }
+        cancelDictation()
         editor.save(title, content)
     }
 
     private fun render(note: NoteEditorState, photos: AttachmentState) {
         if (note.sessionInvalidated || sessionManager.getUserEmail() != ownerEmail) {
+            cancelDictation()
             finish()
             return
         }
         note.exit?.let {
+            cancelDictation()
             if (!isFinishing) {
                 toast(when (it) {
                     EditorExit.SAVED -> R.string.note_saved
@@ -407,7 +449,7 @@ class NoteEditActivity : AppCompatActivity() {
         buttonGuardar.isEnabled = enabled && !note.creationUncertain
         buttonEliminar.isVisible = note.note != null
         buttonEliminar.isEnabled = enabled
-        buttonDitado.isEnabled = enabled
+        if (!enabled) cancelDictation() else updateDictationControls()
         // Keep typing and scrolling available while a location is being acquired.
         val textEnabled = note.ready && !note.busy && !note.capturePending &&
             note.galleryPickerMode == null && !photos.isBusy && !editor.isViewingPhoto
@@ -439,6 +481,7 @@ class NoteEditActivity : AppCompatActivity() {
                 thumbnails.evictAll()
                 thumbnailRefreshNeeded = false
                 renderedRows = null
+                cancelDictation()
                 editor.refreshAttachments()
             }
         }
@@ -576,6 +619,7 @@ class NoteEditActivity : AppCompatActivity() {
     private fun openMaps() {
         if (isFinishing || isDestroyed) return
         val location = editor.locationForMap() ?: return
+        cancelDictation()
         if (openLocationInMaps(location, mapLaunchForTest ?: { startActivity(it) })) {
             editor.cancelAddressLookup()
         } else {
@@ -600,6 +644,7 @@ class NoteEditActivity : AppCompatActivity() {
         if (fragments.isStateSaved || fragments.findFragmentByTag(PhotoViewerDialogFragment.TAG) != null ||
             !editor.beginPhotoViewing(key)
         ) return
+        cancelDictation()
         photoViewer.open(key)
         try {
             PhotoViewerDialogFragment().showNow(fragments, PhotoViewerDialogFragment.TAG)
@@ -653,6 +698,7 @@ class NoteEditActivity : AppCompatActivity() {
                         index + 1
                     )
                     setOnClickListener {
+                        cancelDictation()
                         when {
                             row.localId != null -> editor.removePending(row.localId)
                             row.marked && row.remoteId != null -> editor.undoDeletion(row.remoteId)
@@ -711,6 +757,7 @@ class NoteEditActivity : AppCompatActivity() {
     }
 
     private fun confirmUploadRetry(localId: String) {
+        cancelDictation()
         AlertDialog.Builder(this)
             .setTitle(R.string.attachment_retry_title)
             .setMessage(R.string.attachment_retry_confirmation)
@@ -721,6 +768,7 @@ class NoteEditActivity : AppCompatActivity() {
 
     private fun requestLeave(signIn: Boolean = false) {
         if (!::editor.isInitialized) return
+        cancelDictation()
         editor.cancelLocation(showFeedback = false)
         val note = editor.state.value
         val photos = editor.attachments.state.value
@@ -789,96 +837,151 @@ class NoteEditActivity : AppCompatActivity() {
         finish()
     }
 
+    private fun showDictationLanguages() {
+        if (!canUseDictation() || dictationInProgress()) return
+        val languages = DictationLanguage.entries
+        var selected = dictationPreferences.language
+        AlertDialog.Builder(this)
+            .setTitle(R.string.dictation_language_title)
+            .setSingleChoiceItems(
+                languages.map { getString(it.displayNameRes) }.toTypedArray(),
+                selected.ordinal
+            ) { _, which -> selected = languages[which] }
+            .setNegativeButton(R.string.cancel, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                if (canUseDictation() && !dictationInProgress()) {
+                    dictationPreferences.language = selected
+                    updateDictationLanguageLabel()
+                }
+            }
+            .showWithEditorColours()
+    }
+
+    private fun updateDictationLanguageLabel() {
+        val language = dictationPreferences.language
+        val code = when (language) {
+            DictationLanguage.PORTUGUESE_PORTUGAL -> "PT"
+            DictationLanguage.ENGLISH_UNITED_KINGDOM -> "EN"
+            DictationLanguage.POLISH_POLAND -> "PL"
+        }
+        buttonDictationLanguage.text = getString(R.string.dictation_language_short, code)
+        buttonDictationLanguage.contentDescription =
+            getString(R.string.dictation_language_description, getString(language.displayNameRes))
+    }
+
+    private fun canUseDictation(): Boolean =
+        dictationResumed && !isFinishing && !isDestroyed && editor.canInteract()
+
+    private fun dictationInProgress(): Boolean =
+        microphoneRequestInFlight || pendingDictation != null || recognition != null
+
+    private fun updateDictationControls() {
+        if (!::buttonDictationLanguage.isInitialized) return
+        val enabled = canUseDictation() && !dictationInProgress()
+        buttonDitado.isEnabled = enabled
+        buttonDictationLanguage.isEnabled = enabled
+    }
+
+    private fun hasMicrophonePermission(): Boolean =
+        microphonePermissionForTest?.invoke() ?: (
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+                PackageManager.PERMISSION_GRANTED
+        )
+
+    private fun isSpeechAvailable(): Boolean =
+        recognizerFactoryForTest != null || SpeechRecognizer.isRecognitionAvailable(this)
+
     private fun checkSpeechAndStart() {
-        if (!editor.canInteract()) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(
-                this,
-                getString(R.string.speech_not_available),
-                Toast.LENGTH_SHORT
-            ).show()
+        if (!canUseDictation() || dictationInProgress()) return
+        if (!isSpeechAvailable()) {
+            toast(R.string.speech_not_available)
             return
         }
 
-        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
-            == PackageManager.PERMISSION_GRANTED
-        ) {
-            startDictation()
-        } else {
+        val language = dictationPreferences.language
+        if (hasMicrophonePermission()) {
+            startDictation(language)
+            return
+        }
+        pendingDictation = PendingDictation(language)
+        microphoneRequestInFlight = true
+        updateDictationControls()
+        try {
             requestPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        } catch (_: RuntimeException) {
+            microphoneRequestInFlight = false
+            cancelDictation()
+            toast(R.string.microphone_permission_required)
         }
     }
 
-    private fun startDictation() {
-        if (!::editor.isInitialized || !editor.canInteract()) return
-        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            Toast.makeText(
-                this,
-                getString(R.string.speech_not_available),
-                Toast.LENGTH_SHORT
-            ).show()
+    private fun completeMicrophonePermission() {
+        val pending = pendingDictation ?: return
+        val granted = pending.granted ?: return
+        if (!dictationResumed) return
+        pendingDictation = null
+        if (canUseDictation()) {
+            if (granted && hasMicrophonePermission()) startDictation(pending.language)
+            else toast(R.string.microphone_permission_required)
+        }
+    }
+
+    private fun startDictation(language: DictationLanguage) {
+        if (!canUseDictation() || recognition != null) return
+        if (!isSpeechAvailable()) {
+            toast(R.string.speech_not_available)
             return
         }
-
         try {
-            speechRecognizer?.destroy()
-            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this).apply {
-                setRecognitionListener(object : RecognitionListener {
-                    override fun onReadyForSpeech(params: Bundle?) {
-                        if (isFinishing || isDestroyed) return
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.listening),
-                            Toast.LENGTH_SHORT
-                        ).show()
+            val attempt = recognizerFactoryForTest?.invoke(this) ?: AndroidDictationRecognizer(this)
+            recognition = attempt
+            updateDictationControls()
+            attempt.start(
+                dictationIntent(language),
+                onReady = {
+                    if (recognition === attempt && canUseDictation()) toast(R.string.listening)
+                },
+                onResult = { text ->
+                    if (finishRecognition(attempt)) {
+                        if (text.isNullOrBlank()) toast(R.string.speech_no_match)
+                        else appendRecognizedText(text)
                     }
+                },
+                onError = { error ->
+                    if (finishRecognition(attempt)) toast(dictationErrorMessage(error))
+                }
+            )
+        } catch (_: SecurityException) {
+            cancelDictation()
+            toast(R.string.microphone_permission_required)
+        } catch (_: RuntimeException) {
+            cancelDictation()
+            toast(R.string.speech_recognition_error)
+        }
+    }
 
-                    override fun onBeginningOfSpeech() {}
-                    override fun onRmsChanged(rmsdB: Float) {}
-                    override fun onBufferReceived(buffer: ByteArray?) {}
-                    override fun onEndOfSpeech() {}
+    private fun finishRecognition(attempt: DictationRecognizer): Boolean {
+        if (recognition !== attempt) return false
+        val canApplyResult = canUseDictation()
+        recognition = null
+        attempt.destroy()
+        updateDictationControls()
+        return canApplyResult
+    }
 
-                    override fun onError(error: Int) {
-                        if (isFinishing || isDestroyed) return
-                        Toast.makeText(
-                            this@NoteEditActivity,
-                            getString(R.string.speech_recognition_error),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                    }
-
-                    override fun onResults(results: Bundle?) {
-                        if (isFinishing || isDestroyed) return
-                        val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        if (!matches.isNullOrEmpty()) {
-                            val recognizedText = matches[0]
-                            appendRecognizedText(recognizedText)
-                        }
-                    }
-
-                    override fun onPartialResults(partialResults: Bundle?) {}
-                    override fun onEvent(eventType: Int, params: Bundle?) {}
-                })
-            }
-
-            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-                putExtra(
-                    RecognizerIntent.EXTRA_LANGUAGE_MODEL,
-                    RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
-                )
-                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-PT")
-            }
-
-            speechRecognizer?.startListening(intent)
-        } catch (_: Exception) {
-            if (!isFinishing && !isDestroyed) {
-                Toast.makeText(
-                    this,
-                    getString(R.string.speech_recognition_error),
-                    Toast.LENGTH_SHORT
-                ).show()
+    private fun cancelDictation() {
+        pendingDictation = null
+        // The permission dialog still owns its result, even if its dictation action was abandoned.
+        val attempt = recognition
+        recognition = null
+        if (attempt != null) {
+            try {
+                attempt.cancel()
+            } finally {
+                attempt.destroy()
             }
         }
+        updateDictationControls()
     }
 
     private fun appendRecognizedText(recognizedText: String) {
@@ -903,12 +1006,22 @@ class NoteEditActivity : AppCompatActivity() {
             editor.cancelLocation(showFeedback = false)
             editor.cancelAddressLookup()
         }
+        cancelDictation()
         super.onDestroy()
-        speechRecognizer?.destroy()
-        speechRecognizer = null
     }
 
     internal companion object {
+        private const val MICROPHONE_REQUEST_IN_FLIGHT = "microphoneRequestInFlight"
+
+        @VisibleForTesting
+        var recognizerFactoryForTest: ((Context) -> DictationRecognizer)? = null
+
+        @VisibleForTesting
+        var microphonePermissionForTest: (() -> Boolean)? = null
+
+        @VisibleForTesting
+        var microphonePermissionContractForTest: ActivityResultContract<String, Boolean>? = null
+
         @VisibleForTesting
         var locationAccessForTest: EditorLocationAccess? = null
 

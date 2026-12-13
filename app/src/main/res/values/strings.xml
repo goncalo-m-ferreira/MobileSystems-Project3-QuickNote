@@ -26,6 +26,13 @@
     <string name="microphone_permission_required">Allow microphone access to dictate a note.</string>
     <string name="speech_not_available">Speech recognition is unavailable.</string>
     <string name="speech_recognition_error">Could not recognise your speech.</string>
+    <string name="speech_language_not_supported">The speech recogniser does not support the selected language.</string>
+    <string name="speech_language_unavailable">The selected dictation language is currently unavailable.</string>
+    <string name="speech_no_match">No speech was recognised.</string>
+    <string name="speech_network_error">Speech recognition could not connect. Check your internet connection.</string>
+    <string name="dictation_language_title">Dictation language</string>
+    <string name="dictation_language_short">%1$s ▾</string>
+    <string name="dictation_language_description">Dictation language: %1$s</string>
     <string name="back_button_desc">Back</string>
 
     <!-- About -->
