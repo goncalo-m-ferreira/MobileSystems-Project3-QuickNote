@@ -4,6 +4,8 @@ import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.TextView
+import androidx.core.view.ViewCompat
+import androidx.core.view.isGone
 import androidx.recyclerview.widget.RecyclerView
 import pt.goncalomferreira.quicknote.R
 import pt.goncalomferreira.quicknote.model.Note
@@ -11,7 +13,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-// Liga a lista de notas aos cartoes apresentados no RecyclerView.
+// Binds saved notes to the rows in the dashboard.
 class NoteAdapter(
     private val onNoteClick: (Note) -> Unit
 ) : RecyclerView.Adapter<NoteAdapter.NoteViewHolder>() {
@@ -31,15 +33,17 @@ class NoteAdapter(
         val view = LayoutInflater.from(parent.context)
             .inflate(R.layout.item_note, parent, false)
 
+        ViewCompat.setScreenReaderFocusable(view, true)
         return NoteViewHolder(view)
     }
 
-    // Preenche cada cartao com os dados da nota correspondente.
+    // Bind the row and its click target to the same note.
     override fun onBindViewHolder(holder: NoteViewHolder, position: Int) {
         val note = notes[position]
 
         holder.title.text = note.title
         holder.content.text = note.content
+        holder.content.isGone = note.content.isBlank()
         holder.date.text = dateFormat.format(Date(note.updatedAt))
 
         // Informa a Activity sobre a nota selecionada pelo utilizador.

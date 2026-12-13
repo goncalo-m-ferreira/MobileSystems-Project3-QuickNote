@@ -57,6 +57,14 @@
         <item name="iconSize">@dimen/editorial_icon_size</item>
     </style>
 
+    <style name="Widget.QuickNote.Editorial.DashboardTextButton" parent="Widget.QuickNote.Editorial.SecondaryButton">
+        <item name="android:paddingStart">@dimen/editorial_space_8</item>
+        <item name="android:paddingEnd">@dimen/editorial_space_8</item>
+        <item name="backgroundTint">@android:color/transparent</item>
+        <item name="strokeColor">@color/dashboard_text_button_outline</item>
+        <item name="strokeWidth">@dimen/editorial_focus_stroke</item>
+    </style>
+
     <style name="Widget.QuickNote.Editorial.Input" parent="Widget.Material3.TextInputLayout.OutlinedBox">
         <item name="shapeAppearance">@style/ShapeAppearance.QuickNote.Editorial.Input</item>
         <item name="shapeAppearanceOverlay">@null</item>

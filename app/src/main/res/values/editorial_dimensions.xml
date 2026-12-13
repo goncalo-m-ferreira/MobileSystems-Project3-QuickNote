@@ -15,4 +15,6 @@
     <dimen name="editorial_divider_height">1dp</dimen>
     <dimen name="editorial_focus_stroke">2dp</dimen>
     <dimen name="editorial_elevation">0dp</dimen>
+    <dimen name="dashboard_compact_height">260dp</dimen>
+    <dimen name="dashboard_landscape_height">420dp</dimen>
 </resources>

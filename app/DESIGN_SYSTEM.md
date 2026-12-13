@@ -124,3 +124,60 @@ A separate, temporary Android probe loaded and rendered all 15 vectors. It resol
 5. **Attachment strip, viewer and dialogs.** Refine thumbnail and state hierarchy. Retain the dark immersive viewer and existing zoom, swipe, dismiss and recovery interactions. Audit alert choices, destructive verbs and colours as each dialog moves over. Keep the launcher mark until a small-size and themed variant review.
 
 Validate layouts before any screen-wide typography rollout. Decide the final launcher monochrome treatment, long-title wrapping, and compact editor action placement with real fixture screens. Physical-device validation of location and dictation remains pending.
+
+## Task 2 · Notes dashboard
+
+The dashboard uses a 32sp Forest wordmark above a thin Forest rule, followed by the 28sp “My notes” heading. The Lucide user button keeps the account menu aligned at the end of the header. Its accessibility label includes the display name when available. Wide windows centre the dashboard in a column up to 640dp wide, which limits line lengths and keeps the header, list and actions aligned.
+
+The outline, focus stroke, white surface and 4dp radius come from the editorial input style. The Search notes label floats while the field is active or contains text. Filtering continues to trim the query and match titles and note content case-insensitively while retaining their order. The empty collection message appears after a successful refresh confirms the empty cache. A search with no matches in a populated collection has its own message. The existing connection and refresh feedback remains in place.
+
+Rows use a dashboard-specific SemiBold variant of the 17sp editorial note title, 14sp Plex Sans previews and 12sp metadata. The title can wrap to two lines next to the end-aligned date. The adapter uses the existing locale-sensitive `dd/MM/yyyy` representation of the last update, and an empty preview leaves no blank text line. Each full row is clickable, with a ripple and a Forest focus outline. The existing `editorial_divider`, spacing tokens and Paper, Ink, Graphite and Border colours provide boundaries and hierarchy.
+
+The About text button uses the Lucide info icon. New note uses the editorial primary button and Lucide plus icon with a 6dp radius and zero elevation. Both stay below the scrolling list or empty message. System bars, display cutouts and the IME contribute to the dashboard's safe area. Below 260dp of usable height, the header yields space to a single search and account row. The keyboard's Search action remains available in landscape with the dashboard visible.
+
+### Visual verification
+
+The captures use the actual dashboard layouts and note adapter on the isolated API 35 emulator, with synthetic Portuguese and Polish text. The PNGs are drawn from a measured layout harness. They show the dashboard content region, with system bars and keyboard omitted. The authenticated Activity was outside the capture scope.
+
+| State | Measured viewport | Local PNG |
+| --- | --- | --- |
+| Unchanged `b9dc4c9` baseline | 390 × 800dp | `C:/Users/gomim/QuickNote-Reviews/dashboard-b9dc4c9-5580/00-dashboard-baseline.png` |
+| Populated | 390 × 800dp | `C:/Users/gomim/QuickNote-Reviews/dashboard-b9dc4c9-5580/01-dashboard-populated.png` |
+| Confirmed empty collection | 390 × 800dp | `C:/Users/gomim/QuickNote-Reviews/dashboard-b9dc4c9-5580/02-dashboard-empty.png` |
+| Focused search with a matching note | 390 × 800dp | `C:/Users/gomim/QuickNote-Reviews/dashboard-b9dc4c9-5580/03-dashboard-search.png` |
+| Landscape | 720 × 405dp | `C:/Users/gomim/QuickNote-Reviews/dashboard-b9dc4c9-5580/04-dashboard-landscape.png` |
+| Narrow portrait at 200% font scale | 320 × 720dp | `C:/Users/gomim/QuickNote-Reviews/dashboard-b9dc4c9-5580/05-dashboard-large-font.png` |
+
+Visual review confirmed the Forest search outline and cursor, distinct Lucide icons, consistent row alignment, legible dates and accented glyphs. Long titles and previews use their two-line treatment. At 200%, New note can wrap across two lines inside its full button shape. In landscape the list scrolls above the fixed action bar.
+
+### Dashboard tests
+
+Seven measured layout and binding tests cover row reuse, updated dates, click callbacks, filtered results, loading and confirmed empty states, accessible labels and heading semantics, 48dp targets, and short or large-text viewports. Two live-window tests host the dashboard in the offline About Activity and use the real software keyboard and a touch on New note in portrait and landscape. The harness injects fixtures directly into the dashboard presenter. Manual TalkBack traversal and API 24–25 device testing remain to be exercised.
+
+The requested Gradle command completed on `QuickNote_Task5_1_API_35` at `emulator-5580` with temporary data, snapshots disabled and network isolation. The debug build succeeded and the JVM unit test task reported `NO-SOURCE`. The connected XML reports 156 tests, including all 147 existing tests and the nine dashboard tests, with zero failures, errors or skips.
+
+## Task 2.1 · Dashboard visual refinement
+
+The dashboard uses a 26sp variation of the Plex Sans SemiBold wordmark and a reusable vector of a folded document. The fold uses Fresh as a decorative accent. The account target remains 48dp. It uses a transparent surface, ripple and a focus-only outline.
+
+Rows measure the title and timestamp with their existing type sizes. When the remaining title column is too narrow, the timestamp moves below the full-width title. Previews retain their two-line limit. Search exposes a labelled clear action when the field contains text, including whitespace, and restores the unfiltered list without moving focus out of search.
+
+The dashboard reports loading, confirmed empty and failed refresh from the existing data operations. Cached results remain available after a failed refresh. An unchanged status string stays in the same polite live region while users type. Landscape windows with less than 420dp of usable height display the page heading and place search and Account on one line. Below 260dp, the heading and rule yield space to search and the bottom actions. Both decisions use the available column size after insets.
+
+### Visual review
+
+The API 35 layout harness rendered the dashboard with synthetic notes. The new review files are separate from the Task 2 captures.
+
+- `C:/Users/gomim/QuickNote-Reviews/dashboard-refinement-b9dc4c9-5582/01-dashboard-populated.png`
+- `C:/Users/gomim/QuickNote-Reviews/dashboard-refinement-b9dc4c9-5582/02-dashboard-empty.png`
+- `C:/Users/gomim/QuickNote-Reviews/dashboard-refinement-b9dc4c9-5582/03-dashboard-search.png`
+- `C:/Users/gomim/QuickNote-Reviews/dashboard-refinement-b9dc4c9-5582/04-dashboard-landscape.png`
+- `C:/Users/gomim/QuickNote-Reviews/dashboard-refinement-b9dc4c9-5582/05-dashboard-large-font.png`
+- `C:/Users/gomim/QuickNote-Reviews/dashboard-refinement-b9dc4c9-5582/06-dashboard-loading.png`
+- `C:/Users/gomim/QuickNote-Reviews/dashboard-refinement-b9dc4c9-5582/07-dashboard-failed-refresh.png`
+
+The review covered the focused search and its clear icon, the compact 720dp landscape header, and the 320dp portrait layout at 200% font scale. In the large-text capture the title uses the full row width and the date remains fully visible below it. Loading, confirmed empty and failed refresh each use the same plain status region. The About and New note actions remain visible.
+
+The dashboard suite exercises both measured layouts and real IME interaction in a test window. The two added tests cover clearing search with focus retained and refresh failure with and without cached notes. Manual TalkBack traversal and testing on API 24–25 remain outside this verification.
+
+The requested Gradle command completed on the isolated API 35 `QuickNote_Task5_1_API_35` emulator at `emulator-5582`. The debug build succeeded, the JVM unit test task reported `NO-SOURCE`, and the instrumented XML recorded 158 tests with zero failures, errors or skips. All 156 previous cases remain, with assertions updated for the intended presentation changes and two new cases added.

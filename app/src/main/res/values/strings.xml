@@ -1,9 +1,12 @@
 <resources>
     <string name="app_name">QuickNote</string>
     <string name="main_title">My notes</string>
-    <string name="empty_notes_message">No notes yet.</string>
+    <string name="empty_notes_message">No notes yet. Create your first note to get started.</string>
+    <string name="dashboard_loading_notes">Loading notes…</string>
+    <string name="dashboard_load_failed">Could not load your notes. Check your connection.</string>
+    <string name="dashboard_clear_search">Clear search</string>
     <string name="new_note_button">New note</string>
-    <string name="search_hint">Search notes...</string>
+    <string name="search_hint">Search notes</string>
     <string name="no_notes_found">No matching notes found.</string>
     <string name="editor_new_note_title">New note</string>
     <string name="editor_edit_note_title">Edit note</string>
@@ -92,6 +95,7 @@
     <string name="error_delete_note">Could not delete the note.</string>
     <string name="error_legacy_note_operation">Notes saved in the old format cannot be changed.</string>
     <string name="open_account_desc">Open account menu</string>
+    <string name="open_named_account_desc">Open account menu for %1$s</string>
 
     <!-- Photos -->
     <string name="action_take_photo">Take photo</string>
