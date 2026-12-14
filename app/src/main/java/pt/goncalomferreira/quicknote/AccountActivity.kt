@@ -1,10 +1,12 @@
 package pt.goncalomferreira.quicknote
 
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
 import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -20,23 +22,20 @@ class AccountActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.BLACK) { false }
+        )
         setContentView(R.layout.activity_account)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewAccountTitle), true)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewProfileTitle), true)
 
-        // Ajusta o conteúdo da Activity às barras do sistema preservando as margens da aplicação.
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val density = resources.displayMetrics.density
-            val basePaddingHorizontal = (20 * density).toInt()
-            val basePaddingVertical = (16 * density).toInt()
-
-            v.setPadding(
-                systemBars.left + basePaddingHorizontal,
-                systemBars.top + basePaddingVertical,
-                systemBars.right + basePaddingHorizontal,
-                systemBars.bottom + basePaddingVertical
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { view, insets ->
+            val safeInsets = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
             )
-
+            view.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, safeInsets.bottom)
             insets
         }
 
@@ -53,7 +52,10 @@ class AccountActivity : AppCompatActivity() {
             return
         }
 
-        val editTextDisplayName = findViewById<EditText>(R.id.editTextDisplayName)
+        val editTextDisplayName = findViewById<EditText>(R.id.editTextDisplayName).apply {
+            maxLines = Int.MAX_VALUE
+            setHorizontallyScrolling(false)
+        }
         val textViewEmail = findViewById<TextView>(R.id.textViewEmail)
         val buttonSave = findViewById<MaterialButton>(R.id.buttonSave)
 

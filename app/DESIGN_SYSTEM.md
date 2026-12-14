@@ -234,3 +234,7 @@ The disposable emulator was shut down and its temporary data directory was remov
 ## Task 4 · Authentication
 
 Login and registration reuse the dashboard document mark, 26sp Plex Sans wordmark and thin Forest rule. A single Paper column contains the heading, persistent labels associated with the 4dp outlined fields, a 6dp Forest submit button and understated account links. About remains available from Login. The column scrolls within the system bar, display cutout and keyboard insets, and actions can grow with the font size. Password masking and existing validation and loading behaviour are retained.
+
+## Task 5 · Account and About
+
+Account uses a flat Paper profile section, a persistent display-name label and Forest Save action. Email appears as plain profile information. About pairs the document mark and wordmark with ruled sections for project credits, authors, technologies and references. Both screens use scrollable Plex Sans layouts, 48dp Lucide back buttons, accessible headings and dark system bar icons. Account includes the keyboard inset in its scroll viewport. Sign out remains in the dashboard profile menu.

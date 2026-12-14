@@ -1,7 +1,9 @@
 package pt.goncalomferreira.quicknote
 
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -11,23 +13,23 @@ class AboutActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.BLACK) { false }
+        )
         setContentView(R.layout.activity_about)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewAboutTitle), true)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewProjectHeading), true)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewAuthorsHeading), true)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewTechnologiesHeading), true)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewReferencesHeading), true)
 
-        // Ajusta o conteúdo da Activity às barras do sistema preservando as margens da aplicação.
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val density = resources.displayMetrics.density
-            val basePaddingHorizontal = (20 * density).toInt()
-            val basePaddingVertical = (16 * density).toInt()
-
-            v.setPadding(
-                systemBars.left + basePaddingHorizontal,
-                systemBars.top + basePaddingVertical,
-                systemBars.right + basePaddingHorizontal,
-                systemBars.bottom + basePaddingVertical
+        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { view, insets ->
+            val safeInsets = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
             )
-
+            view.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, safeInsets.bottom)
             insets
         }
 

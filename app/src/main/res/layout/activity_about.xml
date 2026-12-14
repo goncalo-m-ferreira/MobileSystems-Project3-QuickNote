@@ -9,56 +9,19 @@
     android:fillViewport="true"
     tools:context=".AboutActivity">
 
-    <LinearLayout
+    <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="16dp">
+        android:padding="@dimen/editorial_screen_margin">
 
-        <!-- Header: Back Button + Title -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/buttonBack"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:contentDescription="@string/back_button_desc"
-                android:minWidth="48dp"
-                android:minHeight="48dp"
-                android:padding="0dp"
-                app:icon="@drawable/ic_arrow_back"
-                app:iconGravity="textStart"
-                app:iconPadding="0dp"
-                app:iconSize="24dp"
-                app:iconTint="@color/quicknote_text_primary" />
-
-            <TextView
-                android:id="@+id/textViewAboutTitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="@string/about_title"
-                android:textColor="@color/quicknote_text_primary"
-                android:textSize="26sp"
-                android:textStyle="bold" />
-
-        </LinearLayout>
-
-        <!-- Card 1: Projeto -->
-        <LinearLayout
-            android:id="@+id/cardProject"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_about_card"
             android:orientation="vertical"
-            android:padding="16dp">
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintWidth_max="640dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -66,294 +29,198 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_about_project"
-                    app:tint="@color/quicknote_green_action" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/buttonBack"
+                    style="@style/Widget.QuickNote.Editorial.EditorIconButton"
+                    android:contentDescription="@string/back_button_desc"
+                    app:icon="@drawable/ic_editorial_arrow_left" />
 
-                <TextView
-                    android:layout_width="wrap_content"
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/textViewAboutTitle"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:text="@string/about_project_label"
-                    android:textColor="@color/quicknote_text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
+                    android:text="@string/about_title"
+                    android:textAppearance="@style/TextAppearance.QuickNote.Editorial.ScreenTitle"
+                    android:layout_marginStart="@dimen/editorial_space_8"
+                    android:layout_weight="1" />
             </LinearLayout>
 
-            <TextView
+            <androidx.appcompat.widget.AppCompatTextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="@dimen/editorial_space_12"
                 android:text="@string/app_name"
-                android:textColor="@color/quicknote_text_primary"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardWordmark"
+                android:drawablePadding="@dimen/editorial_space_8"
+                android:gravity="center_vertical"
+                android:textColor="@color/quicknote_green_action"
+                app:drawableStartCompat="@drawable/ic_quicknote_document" />
 
-            <TextView
+            <View
+                style="@style/Widget.QuickNote.Editorial.EditorDivider"
+                android:layout_marginTop="@dimen/editorial_space_8"
+                android:background="@color/quicknote_green_action" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewProjectHeading"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="4dp"
+                android:layout_marginTop="@dimen/editorial_space_16"
+                android:text="@string/about_project_label"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.EditorHeader" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_8"
                 android:text="@string/about_course_full"
-                android:textColor="@color/quicknote_text_secondary"
-                android:textSize="14sp" />
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body" />
 
-            <TextView
+            <androidx.appcompat.widget.AppCompatTextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/editorial_space_4"
                 android:text="@string/about_subject"
-                android:textColor="@color/quicknote_text_secondary"
-                android:textSize="14sp" />
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body" />
 
-            <TextView
+            <androidx.appcompat.widget.AppCompatTextView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginTop="@dimen/editorial_space_4"
                 android:text="@string/about_academic_year"
-                android:textColor="@color/quicknote_text_secondary"
-                android:textSize="14sp" />
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardPreview" />
 
-        </LinearLayout>
+            <View
+                style="@style/Widget.QuickNote.Editorial.EditorDivider"
+                android:layout_marginTop="@dimen/editorial_space_24" />
 
-        <!-- Card 2: Autores -->
-        <LinearLayout
-            android:id="@+id/cardAuthors"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_about_card"
-            android:orientation="vertical"
-            android:padding="16dp">
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewAuthorsHeading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_16"
+                android:text="@string/about_authors_label"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.EditorHeader" />
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_16"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_about_authors"
-                    app:tint="@color/quicknote_green_action" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:text="@string/about_authors_label"
-                    android:textColor="@color/quicknote_text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-            </LinearLayout>
-
-            <!-- Author 1: Gonçalo -->
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
-
-                <com.google.android.material.card.MaterialCardView
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/imageViewGoncalo"
                     android:layout_width="72dp"
                     android:layout_height="72dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="0dp"
-                    app:strokeWidth="0dp">
-
-                    <ImageView
-                        android:id="@+id/imageViewGoncalo"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:contentDescription="@string/about_author_goncalo_photo"
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/author_goncalo" />
-
-                </com.google.android.material.card.MaterialCardView>
+                    android:contentDescription="@string/about_author_goncalo_photo"
+                    android:scaleType="centerCrop"
+                    app:srcCompat="@drawable/author_goncalo" />
 
                 <LinearLayout
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
+                    android:layout_marginStart="@dimen/editorial_space_16"
+                    android:layout_weight="1"
                     android:orientation="vertical">
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textViewGoncaloName"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/about_author_goncalo_name"
-                        android:textColor="@color/quicknote_text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardNoteTitle" />
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textViewGoncaloNumber"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="@dimen/editorial_space_4"
                         android:text="@string/about_author_goncalo_number"
-                        android:textColor="@color/quicknote_text_secondary"
-                        android:textSize="14sp" />
-
+                        android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardPreview" />
                 </LinearLayout>
-
             </LinearLayout>
 
-            <!-- Author 2: Pedro -->
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
+                android:layout_marginTop="@dimen/editorial_space_16"
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
 
-                <com.google.android.material.card.MaterialCardView
+                <androidx.appcompat.widget.AppCompatImageView
+                    android:id="@+id/imageViewPedro"
                     android:layout_width="72dp"
                     android:layout_height="72dp"
-                    app:cardCornerRadius="12dp"
-                    app:cardElevation="0dp"
-                    app:strokeWidth="0dp">
-
-                    <ImageView
-                        android:id="@+id/imageViewPedro"
-                        android:layout_width="match_parent"
-                        android:layout_height="match_parent"
-                        android:contentDescription="@string/about_author_pedro_photo"
-                        android:scaleType="centerCrop"
-                        android:src="@drawable/author_pedro" />
-
-                </com.google.android.material.card.MaterialCardView>
+                    android:contentDescription="@string/about_author_pedro_photo"
+                    android:scaleType="centerCrop"
+                    app:srcCompat="@drawable/author_pedro" />
 
                 <LinearLayout
-                    android:layout_width="match_parent"
+                    android:layout_width="0dp"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="16dp"
+                    android:layout_marginStart="@dimen/editorial_space_16"
+                    android:layout_weight="1"
                     android:orientation="vertical">
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textViewPedroName"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:text="@string/about_author_pedro_name"
-                        android:textColor="@color/quicknote_text_primary"
-                        android:textSize="16sp"
-                        android:textStyle="bold" />
+                        android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardNoteTitle" />
 
-                    <TextView
+                    <androidx.appcompat.widget.AppCompatTextView
                         android:id="@+id/textViewPedroNumber"
-                        android:layout_width="wrap_content"
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
+                        android:layout_marginTop="@dimen/editorial_space_4"
                         android:text="@string/about_author_pedro_number"
-                        android:textColor="@color/quicknote_text_secondary"
-                        android:textSize="14sp" />
-
+                        android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardPreview" />
                 </LinearLayout>
-
             </LinearLayout>
 
-        </LinearLayout>
+            <View
+                style="@style/Widget.QuickNote.Editorial.EditorDivider"
+                android:layout_marginTop="@dimen/editorial_space_24" />
 
-        <!-- Card 3: Tecnologias e bibliotecas -->
-        <LinearLayout
-            android:id="@+id/cardTechnologies"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_about_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <LinearLayout
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewTechnologiesHeading"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_marginTop="@dimen/editorial_space_16"
+                android:text="@string/about_technologies_label"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.EditorHeader" />
 
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_about_tech"
-                    app:tint="@color/quicknote_green_action" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:text="@string/about_technologies_label"
-                    android:textColor="@color/quicknote_text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-            </LinearLayout>
-
-            <TextView
+            <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/textViewTechnologies"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:lineSpacingExtra="6dp"
+                android:layout_marginTop="@dimen/editorial_space_8"
                 android:text="@string/about_technologies"
-                android:textColor="@color/quicknote_text_secondary"
-                android:textSize="14sp" />
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body"
+                android:lineSpacingExtra="@dimen/editorial_space_4" />
 
-        </LinearLayout>
+            <View
+                style="@style/Widget.QuickNote.Editorial.EditorDivider"
+                android:layout_marginTop="@dimen/editorial_space_24" />
 
-        <!-- Card 4: Referências -->
-        <LinearLayout
-            android:id="@+id/cardReferences"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:layout_marginBottom="24dp"
-            android:background="@drawable/bg_about_card"
-            android:orientation="vertical"
-            android:padding="16dp">
-
-            <LinearLayout
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewReferencesHeading"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:gravity="center_vertical"
-                android:orientation="horizontal">
+                android:layout_marginTop="@dimen/editorial_space_16"
+                android:text="@string/about_references_label"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.EditorHeader" />
 
-                <ImageView
-                    android:layout_width="24dp"
-                    android:layout_height="24dp"
-                    android:contentDescription="@null"
-                    android:src="@drawable/ic_about_refs"
-                    app:tint="@color/quicknote_green_action" />
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
-                    android:text="@string/about_references_label"
-                    android:textColor="@color/quicknote_text_primary"
-                    android:textSize="18sp"
-                    android:textStyle="bold" />
-
-            </LinearLayout>
-
-            <TextView
+            <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/textViewReferences"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
-                android:lineSpacingExtra="6dp"
+                android:layout_marginTop="@dimen/editorial_space_8"
                 android:text="@string/about_references"
-                android:textColor="@color/quicknote_text_secondary"
-                android:textSize="14sp" />
-
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body"
+                android:lineSpacingExtra="@dimen/editorial_space_4" />
         </LinearLayout>
-
-    </LinearLayout>
-
+    </androidx.constraintlayout.widget.ConstraintLayout>
 </ScrollView>
