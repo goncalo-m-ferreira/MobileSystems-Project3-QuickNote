@@ -242,3 +242,25 @@ Account uses a flat Paper profile section, a persistent display-name label and F
 ## Task 6 · Visual consistency
 
 The dashboard account button pairs the Lucide user icon with the session display name. Long names are shortened visually, while the accessibility label retains the full name. The compact header keeps search beside the account action. The profile popup and editor dialogs use Plex Sans and the editorial palette, with Error reserved for confirming deletion and discard. The photo viewer keeps its black canvas and white controls. The launcher adapts the folded document mark into Forest legacy and adaptive icons, including round and themed variants. About credits the bundled font and icons and lists the location and paging libraries.
+
+## Final implementation and verification
+
+The six redesign commits through `77becbe` apply the editorial system to the dashboard, note editor, attachments and photo viewer, login and registration, Account and About. The existing XML and Material Components UI uses shared Paper and Forest colours, bundled IBM Plex Sans, Lucide controls and consistent focus and action states. The dashboard retains local search, cached notes and refresh feedback. The editor keeps draft, attachment, location and dictation workflows.
+
+The dashboard reads the display name from the current session on return to the screen and after profile refresh. The account action displays the name beside the user icon, truncates long names visually and keeps the full accessible label. A blank name leaves the icon and the generic account label. The Forest launcher uses the folded document mark in default and round vectors for API 24–25, adaptive variants for API 26 and later, and a monochrome layer for supported themed launchers.
+
+### Final Android regression
+
+On 14 December 2026, the connected XML for `QuickNote_Regression_API_35` recorded **168 tests passed, with zero failures, errors or skips**. The suite duration in the XML was 229.801 seconds. The developer reported `BUILD SUCCESSFUL` in 4m 15s and the JVM unit test task reported `NO-SOURCE`. The previous `Medium_Phone_API_35` run failed 13 setup checks. The developer confirmed that all 13 passed on the dedicated clean emulator without code changes.
+
+XML evidence is in `app/build/outputs/androidTest-results/connected/debug/TEST-QuickNote_Regression_API_35(AVD) - 15-_app-.xml`. The suite covers dashboard search and profile labels, auth and profile layouts, editor and viewer recreation, and rejection of stale location and dictation callbacks after session replacement.
+
+### Completed manual visual review
+
+The recorded API 35 reviews cover the baseline Login, Registration and About screens, the redesigned dashboard with synthetic notes, and the redesigned editor through its normal activity entry points with local fixtures. Dashboard checks included populated, empty, search, loading and failed refresh states, landscape and 200% font scale. Editor checks included new and existing notes, the keyboard, landscape, narrow 200% text, synthetic location, attachment previews and simulated dictation. The earlier capture sections record the viewports, fixture methods and file locations.
+
+### Outstanding verification
+
+- Traverse the redesigned screens, account menu and dialogs with TalkBack, including search status, list rows, editor focus and attachment controls.
+- Verify API 24–25 rendering, including bundled font weights, system bars, focus and cursor styling, and legacy launcher icons. Check adaptive and themed launcher rendering on supported launchers.
+- Physical-device location and dictation validation remains deferred. The visual review used a synthetic fix, a fake address resolver and a fake recogniser. Live acquisition, address lookup and speech recognition still need physical-device checks.
