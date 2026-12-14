@@ -1,9 +1,12 @@
 <resources>
     <string name="app_name">QuickNote</string>
     <string name="main_title">My notes</string>
-    <string name="empty_notes_message">No notes yet.</string>
+    <string name="empty_notes_message">No notes yet. Create your first note to get started.</string>
+    <string name="dashboard_loading_notes">Loading notes…</string>
+    <string name="dashboard_load_failed">Could not load your notes. Check your connection.</string>
+    <string name="dashboard_clear_search">Clear search</string>
     <string name="new_note_button">New note</string>
-    <string name="search_hint">Search notes...</string>
+    <string name="search_hint">Search notes</string>
     <string name="no_notes_found">No matching notes found.</string>
     <string name="editor_new_note_title">New note</string>
     <string name="editor_edit_note_title">Edit note</string>
@@ -32,7 +35,7 @@
     <string name="speech_no_match">No speech was recognised.</string>
     <string name="speech_network_error">Speech recognition could not connect. Check your internet connection.</string>
     <string name="dictation_language_title">Dictation language</string>
-    <string name="dictation_language_short">%1$s ▾</string>
+    <string name="dictation_language_short">%1$s</string>
     <string name="dictation_language_description">Dictation language: %1$s</string>
     <string name="back_button_desc">Back</string>
 
@@ -51,14 +54,13 @@
     <string name="about_author_pedro_photo">Photo of Pedro Cortesão</string>
     <string name="about_technologies_label">Technologies and libraries</string>
     <string name="about_references_label">References</string>
-    <string name="about_technologies">• Kotlin\n• Kotlin Coroutines\n• Android SDK / AndroidX\n• AppCompat\n• ConstraintLayout\n• Material Components\n• Room\n• RecyclerView\n• Lifecycle Runtime KTX\n• KSP\n• Retrofit\n• OkHttp\n• Gson\n• Node.js &amp; Express\n• Multer\n• PostgreSQL / Neon\n• Render\n• bcryptjs, jsonwebtoken, pg, cors, dotenv</string>
-    <string name="about_references">Kotlin: JetBrains / kotlinlang.org\nKotlin Coroutines: JetBrains / kotlinlang.org\nAndroid / AndroidX: Google / developer.android.com\nAppCompat &amp; ConstraintLayout: AndroidX / developer.android.com\nMaterial Components: Google / material.io\nRoom: AndroidX / developer.android.com\nRetrofit: Square\nOkHttp: Square / square.github.io/okhttp\nGson: Google\nKSP: Google / github.com/google/ksp\nNode.js: OpenJS Foundation\nExpress: expressjs.com\nMulter: npmjs.com\nPostgreSQL: PostgreSQL Global Development Group\nNeon: neon.tech\nRender: render.com\nbcryptjs, jsonwebtoken, pg, cors, dotenv: npmjs.com</string>
+    <string name="about_technologies">• Kotlin\n• Kotlin Coroutines\n• Android SDK / AndroidX\n• AppCompat\n• ConstraintLayout\n• Material Components\n• Room\n• RecyclerView\n• Lifecycle Runtime KTX\n• KSP\n• Retrofit\n• OkHttp\n• Gson\n• Node.js &amp; Express\n• Multer\n• PostgreSQL / Neon\n• Render\n• bcryptjs, jsonwebtoken, pg, cors, dotenv\n• IBM Plex Sans\n• Lucide\n• Google Play services Location\n• ViewPager2</string>
+    <string name="about_references">Kotlin: JetBrains / kotlinlang.org\nKotlin Coroutines: JetBrains / kotlinlang.org\nAndroid / AndroidX: Google / developer.android.com\nAppCompat &amp; ConstraintLayout: AndroidX / developer.android.com\nMaterial Components: Google / material.io\nRoom: AndroidX / developer.android.com\nRetrofit: Square\nOkHttp: Square / square.github.io/okhttp\nGson: Google\nKSP: Google / github.com/google/ksp\nNode.js: OpenJS Foundation\nExpress: expressjs.com\nMulter: npmjs.com\nPostgreSQL: PostgreSQL Global Development Group\nNeon: neon.tech\nRender: render.com\nbcryptjs, jsonwebtoken, pg, cors, dotenv: npmjs.com\nIBM Plex Sans: IBM / github.com/IBM/plex\nLucide: lucide.dev\nGoogle Play services Location: Google / developers.google.com/android/reference/com/google/android/gms/location/package-summary\nViewPager2: AndroidX / developer.android.com/jetpack/androidx/releases/viewpager2</string>
     <string name="about_button">About</string>
 
     <!-- Authentication -->
-    <string name="login_title">Sign in</string>
+    <string name="login_title">Welcome back.</string>
     <string name="login_button">Sign in</string>
-    <string name="login_tagline">Simple notes. Always with you.</string>
     <string name="register_subtitle">Create an account to sync your notes.</string>
     <string name="email_hint">Email</string>
     <string name="password_hint">Password</string>
@@ -92,6 +94,7 @@
     <string name="error_delete_note">Could not delete the note.</string>
     <string name="error_legacy_note_operation">Notes saved in the old format cannot be changed.</string>
     <string name="open_account_desc">Open account menu</string>
+    <string name="open_named_account_desc">Open account menu for %1$s</string>
 
     <!-- Photos -->
     <string name="action_take_photo">Take photo</string>
@@ -141,6 +144,10 @@
     <string name="attachment_remove">Remove</string>
     <string name="attachment_undo">Undo</string>
     <string name="attachment_retry">Retry upload</string>
+    <string name="attachment_state_pending">Pending upload</string>
+    <string name="attachment_state_removed">Marked for removal</string>
+    <string name="attachment_state_unconfirmed">Upload unconfirmed</string>
+    <string name="attachment_state_failed">Upload failed</string>
     <string name="attachment_photo_description">Attachment %1$d</string>
     <string name="attachment_marked_description">Attachment %1$d, marked for removal</string>
     <string name="attachment_pending_description">Attachment %1$d, pending upload</string>

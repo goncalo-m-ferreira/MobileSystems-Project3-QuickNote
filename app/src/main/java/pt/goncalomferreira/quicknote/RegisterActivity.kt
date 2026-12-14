@@ -1,10 +1,12 @@
 package pt.goncalomferreira.quicknote
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.widget.Button
 import android.widget.EditText
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
@@ -28,21 +30,24 @@ class RegisterActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            // Auto retains Android's navigation contrast scrim in three-button mode.
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.BLACK) { false }
+        )
         setContentView(R.layout.activity_register)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewRegisterTitle), true)
 
         sessionManager = SessionManager(this)
 
         // Ajusta o conteúdo da Activity às barras do sistema.
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-
-            v.setPadding(
-                systemBars.left,
-                systemBars.top,
-                systemBars.right,
-                systemBars.bottom
+            val safeInsets = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or
+                    WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
             )
+
+            v.setPadding(safeInsets.left, safeInsets.top, safeInsets.right, safeInsets.bottom)
 
             insets
         }

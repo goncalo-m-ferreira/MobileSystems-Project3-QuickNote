@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <dimen name="editor_width_max">640dp</dimen>
+    <dimen name="editor_thumbnail_width">120dp</dimen>
+    <dimen name="editor_thumbnail_height">88dp</dimen>
+    <dimen name="editor_attachment_count_width">140dp</dimen>
+
+    <style name="TextAppearance.QuickNote.Editorial.EditorHeader" parent="TextAppearance.QuickNote.Editorial.EditorTitle">
+        <item name="android:textSize">20sp</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.EditorTextButton" parent="Widget.QuickNote.Editorial.SecondaryButton">
+        <item name="android:paddingStart">@dimen/editorial_space_8</item>
+        <item name="android:paddingEnd">@dimen/editorial_space_8</item>
+        <item name="android:paddingTop">@dimen/editorial_space_4</item>
+        <item name="android:paddingBottom">@dimen/editorial_space_4</item>
+        <item name="backgroundTint">@android:color/transparent</item>
+        <item name="strokeColor">@color/editor_focus_outline</item>
+        <item name="strokeWidth">@dimen/editorial_focus_stroke</item>
+        <item name="iconPadding">@dimen/editorial_space_4</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.EditorIconButton" parent="Widget.QuickNote.Editorial.EditorTextButton">
+        <item name="android:layout_width">@dimen/editorial_touch_target</item>
+        <item name="android:layout_height">@dimen/editorial_touch_target</item>
+        <item name="android:padding">0dp</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="iconPadding">0dp</item>
+        <item name="iconGravity">textStart</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.WritingField" parent="Widget.AppCompat.EditText">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">@dimen/editorial_touch_target</item>
+        <item name="android:background">@drawable/editor_writing_field</item>
+        <item name="android:gravity">top|start</item>
+        <item name="android:importantForAutofill" tools:targetApi="26">no</item>
+        <item name="android:imeOptions">flagNoFullscreen</item>
+        <item name="android:paddingTop">@dimen/editorial_space_8</item>
+        <item name="android:paddingBottom">@dimen/editorial_space_8</item>
+        <item name="android:textColor">@color/quicknote_text_primary</item>
+        <item name="android:textColorHint">@color/quicknote_text_secondary</item>
+        <item name="android:textCursorDrawable">@drawable/editor_writing_cursor</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.EditorDivider" parent="">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">@dimen/editorial_divider_height</item>
+        <item name="android:background">@drawable/editorial_divider</item>
+        <item name="android:importantForAccessibility">no</item>
+    </style>
+</resources>

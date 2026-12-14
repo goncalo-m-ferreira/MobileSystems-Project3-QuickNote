@@ -1,19 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="104dp"
+    android:layout_width="@dimen/editor_thumbnail_width"
     android:layout_height="wrap_content"
-    android:layout_marginEnd="8dp"
+    android:layout_marginEnd="@dimen/editorial_space_12"
     android:orientation="vertical">
 
     <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="72dp"
-        android:background="@color/quicknote_green_light">
+        android:layout_height="@dimen/editor_thumbnail_height"
+        android:background="@drawable/editor_thumbnail_surface">
 
         <ImageView
             android:id="@+id/attachmentThumbnail"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
+            android:background="@drawable/editor_thumbnail_surface"
+            android:foreground="@drawable/editor_thumbnail_feedback"
             android:scaleType="centerCrop" />
 
         <TextView
@@ -22,30 +24,32 @@
             android:layout_height="wrap_content"
             android:layout_gravity="center"
             android:gravity="center"
+            android:paddingStart="@dimen/editorial_space_4"
+            android:paddingEnd="@dimen/editorial_space_4"
             android:text="@string/attachment_loading_thumbnail"
-            android:textColor="@color/quicknote_text_secondary"
-            android:textSize="12sp" />
+            android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Secondary" />
     </FrameLayout>
+
+    <TextView
+        android:id="@+id/attachmentItemState"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="@dimen/editorial_space_4"
+        android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Secondary"
+        android:visibility="gone" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/attachmentItemAction"
-        style="@style/Widget.Material3.Button.TextButton"
+        style="@style/Widget.QuickNote.Editorial.EditorTextButton"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:minWidth="0dp"
-        android:paddingHorizontal="0dp"
-        android:textColor="@color/quicknote_green_action"
-        android:textSize="12sp" />
+        android:layout_height="wrap_content" />
 
     <com.google.android.material.button.MaterialButton
         android:id="@+id/attachmentItemRetry"
-        style="@style/Widget.Material3.Button.TextButton"
+        style="@style/Widget.QuickNote.Editorial.EditorTextButton"
         android:layout_width="match_parent"
-        android:layout_height="48dp"
-        android:minWidth="0dp"
-        android:paddingHorizontal="0dp"
+        android:layout_height="wrap_content"
         android:text="@string/attachment_retry"
-        android:textColor="@color/quicknote_green_action"
-        android:textSize="12sp"
         android:visibility="gone" />
+
 </LinearLayout>

@@ -9,134 +9,110 @@
     android:fillViewport="true"
     tools:context=".AccountActivity">
 
-    <LinearLayout
+    <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:paddingHorizontal="20dp"
-        android:paddingVertical="16dp">
+        android:padding="@dimen/editorial_screen_margin"
+        android:focusableInTouchMode="true">
 
-        <!-- Header: Back Button + Title -->
         <LinearLayout
-            android:layout_width="match_parent"
+            android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/buttonBack"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:contentDescription="@string/back_button_desc"
-                android:minWidth="48dp"
-                android:minHeight="48dp"
-                android:padding="0dp"
-                app:icon="@drawable/ic_arrow_back"
-                app:iconGravity="textStart"
-                app:iconPadding="0dp"
-                app:iconSize="24dp"
-                app:iconTint="@color/quicknote_text_primary" />
-
-            <TextView
-                android:id="@+id/textViewAccountTitle"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginStart="8dp"
-                android:text="@string/account_title"
-                android:textColor="@color/quicknote_text_primary"
-                android:textSize="26sp"
-                android:textStyle="bold" />
-
-        </LinearLayout>
-
-        <!-- Card: Perfil -->
-        <LinearLayout
-            android:id="@+id/cardProfile"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="16dp"
-            android:background="@drawable/bg_about_card"
             android:orientation="vertical"
-            android:padding="20dp">
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintWidth_max="480dp">
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="@string/profile_section_title"
-                android:textColor="@color/quicknote_text_primary"
-                android:textSize="18sp"
-                android:textStyle="bold" />
-
-            <!-- Field: Nome de apresentação -->
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="@string/display_name_label"
-                android:textColor="@color/quicknote_text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
-
-            <EditText
-                android:id="@+id/editTextDisplayName"
+            <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:minHeight="48dp"
-                android:background="@drawable/bg_auth_input"
-                android:hint="@string/display_name_hint"
-                android:importantForAutofill="no"
-                android:inputType="textPersonName"
-                android:maxLength="20"
-                android:maxLines="1"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp"
-                android:textColor="@color/quicknote_text_primary"
-                android:textColorHint="@color/quicknote_text_secondary"
-                android:textSize="15sp" />
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
 
-            <!-- Field: Email -->
-            <TextView
-                android:layout_width="wrap_content"
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/buttonBack"
+                    style="@style/Widget.QuickNote.Editorial.EditorIconButton"
+                    android:contentDescription="@string/back_button_desc"
+                    app:icon="@drawable/ic_editorial_arrow_left" />
+
+                <androidx.appcompat.widget.AppCompatTextView
+                    android:id="@+id/textViewAccountTitle"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:text="@string/account_title"
+                    android:textAppearance="@style/TextAppearance.QuickNote.Editorial.ScreenTitle"
+                    android:layout_marginStart="@dimen/editorial_space_8"
+                    android:layout_weight="1" />
+            </LinearLayout>
+
+            <View
+                style="@style/Widget.QuickNote.Editorial.EditorDivider"
+                android:layout_marginTop="@dimen/editorial_space_8"
+                android:background="@color/quicknote_green_action" />
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewProfileTitle"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="16dp"
-                android:text="@string/email_field_label"
-                android:textColor="@color/quicknote_text_primary"
-                android:textSize="14sp"
-                android:textStyle="bold" />
+                android:layout_marginTop="@dimen/editorial_space_24"
+                android:text="@string/profile_section_title"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.EditorHeader" />
 
-            <TextView
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewDisplayNameLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_16"
+                android:text="@string/display_name_label"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Action"
+                android:labelFor="@+id/editTextDisplayName" />
+
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.QuickNote.Editorial.Input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_4"
+                app:cursorColor="@color/quicknote_green_action"
+                app:hintEnabled="false">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@id/editTextDisplayName"
+                    style="@style/Widget.QuickNote.Editorial.InputText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:hint="@string/display_name_hint"
+                    android:imeOptions="actionDone|flagNoFullscreen"
+                    android:importantForAutofill="no"
+                    android:inputType="textPersonName"
+                    android:maxLength="20"
+                    android:textCursorDrawable="@drawable/editor_writing_cursor" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_16"
+                android:text="@string/email_field_label"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Action" />
+
+            <androidx.appcompat.widget.AppCompatTextView
                 android:id="@+id/textViewEmail"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="6dp"
-                android:minHeight="48dp"
-                android:background="@drawable/bg_auth_input"
-                android:gravity="center_vertical"
-                android:paddingHorizontal="14dp"
-                android:paddingVertical="10dp"
+                android:layout_marginTop="@dimen/editorial_space_4"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body"
                 android:textColor="@color/quicknote_text_secondary"
-                android:textSize="15sp"
                 tools:text="user@example.com" />
 
-            <!-- Save Button -->
             <com.google.android.material.button.MaterialButton
                 android:id="@+id/buttonSave"
+                style="@style/Widget.QuickNote.Editorial.PrimaryButton"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="24dp"
-                android:minHeight="48dp"
-                android:text="@string/save_changes_button"
-                android:textColor="@color/white"
-                android:textSize="15sp"
-                android:textStyle="bold"
-                app:backgroundTint="@color/quicknote_green_action"
-                app:cornerRadius="12dp"
-                app:elevation="0dp" />
-
+                android:layout_marginTop="@dimen/editorial_space_24"
+                android:singleLine="false"
+                android:text="@string/save_changes_button" />
         </LinearLayout>
-
-    </LinearLayout>
-
+    </androidx.constraintlayout.widget.ConstraintLayout>
 </ScrollView>

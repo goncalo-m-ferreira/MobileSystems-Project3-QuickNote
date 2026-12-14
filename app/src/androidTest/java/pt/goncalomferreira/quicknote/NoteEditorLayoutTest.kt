@@ -3,7 +3,9 @@ package pt.goncalomferreira.quicknote
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.SystemClock
@@ -25,6 +27,7 @@ import androidx.core.graphics.Insets
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.accessibility.AccessibilityNodeInfoCompat
 import androidx.core.widget.NestedScrollView
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.Lifecycle
@@ -35,7 +38,9 @@ import androidx.test.espresso.Espresso.onView
 import androidx.test.espresso.action.ViewActions.click
 import androidx.test.espresso.assertion.ViewAssertions.matches
 import androidx.test.espresso.matcher.RootMatchers.isDialog
+import androidx.test.espresso.matcher.ViewMatchers.isCompletelyDisplayed
 import androidx.test.espresso.matcher.ViewMatchers.isDisplayed
+import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -143,7 +148,10 @@ class NoteEditorLayoutTest {
                 scenario.onActivity { activity ->
                     val manager = activity.supportFragmentManager
                     val strip = activity.findViewById<LinearLayout>(R.id.attachmentStrip)
-                    val thumb = strip.getChildAt(1).findViewById<View>(R.id.attachmentThumbnail)
+                    val tile = strip.getChildAt(1)
+                    assertEquals(activity.getString(R.string.attachment_state_pending),
+                        tile.findViewById<TextView>(R.id.attachmentItemState).text.toString())
+                    val thumb = tile.findViewById<View>(R.id.attachmentThumbnail)
                     assertTrue(thumb.performClick())
                     thumb.performClick()
                     assertEquals(1, manager.fragments.count { it.tag == PhotoViewerDialogFragment.TAG })
@@ -592,8 +600,8 @@ class NoteEditorLayoutTest {
         assertTrue(saved.hasUnsavedText("", "Content"))
     }
 
-    private fun verifyViewport(widthDp: Int, heightDp: Int, keyboardDp: Int) {
-        val inflater = inflater()
+    private fun verifyViewport(widthDp: Int, heightDp: Int, keyboardDp: Int, fontScale: Float = 1f) {
+        val inflater = inflater(fontScale)
         val root = inflater.inflate(R.layout.activity_note_edit, null)
         fun dp(value: Int) = (value * root.resources.displayMetrics.density + 0.5f).toInt()
         val keyboard = dp(keyboardDp)
@@ -611,6 +619,12 @@ class NoteEditorLayoutTest {
             tile.findViewById<MaterialButton>(R.id.attachmentItemAction)
                 .setText(if (it == 9) R.string.attachment_undo else R.string.attachment_remove)
             if (it == 9) tile.findViewById<View>(R.id.attachmentItemRetry).visibility = View.VISIBLE
+            if (fontScale > 1f && it == 0) {
+                tile.findViewById<TextView>(R.id.attachmentItemState).apply {
+                    visibility = View.VISIBLE
+                    setText(R.string.attachment_state_pending)
+                }
+            }
             strip.addView(tile)
         }
 
@@ -618,20 +632,42 @@ class NoteEditorLayoutTest {
             visibility = View.VISIBLE
             text = "São João, Łódź, Polska, ".repeat(14)
         }
-        val openMaps = root.findViewById<View>(R.id.locationOpenMaps).apply { visibility = View.VISIBLE }
+        val openMaps = root.findViewById<TextView>(R.id.locationOpenMaps).apply { visibility = View.VISIBLE }
+        val retryAddress = root.findViewById<TextView>(R.id.locationFindAddress).apply {
+            visibility = View.VISIBLE
+            setText(R.string.address_retry)
+        }
+        val delete = root.findViewById<View>(R.id.buttonEliminar).apply { visibility = View.VISIBLE }
 
         root.measure(
             View.MeasureSpec.makeMeasureSpec(dp(widthDp), View.MeasureSpec.EXACTLY),
             View.MeasureSpec.makeMeasureSpec(dp(heightDp), View.MeasureSpec.EXACTLY)
         )
         root.layout(0, 0, dp(widthDp), dp(heightDp))
-        val verticalPadding = ((if (keyboardDp > 0) 8 else 16) * root.resources.displayMetrics.density).toInt()
+        val verticalPadding = dp(if (keyboardDp > 0) 4 else 16)
         assertEquals(maxOf(keyboard, dp(24)) + verticalPadding, root.paddingBottom)
 
         val camera = root.findViewById<View>(R.id.buttonCamera)
         val gallery = root.findViewById<View>(R.id.buttonGallery)
         assertTrue(camera.width >= dp(48) && gallery.width >= dp(48))
         assertTrue(camera.right <= gallery.left)
+        assertEquals(camera.width, gallery.width)
+        val back = root.findViewById<View>(R.id.buttonBack)
+        for (action in listOf(back, delete)) {
+            assertTrue(action.width >= dp(48) && action.height >= dp(48))
+            assertTrue(!action.contentDescription.isNullOrBlank())
+            val colours = checkNotNull((action as MaterialButton).strokeColor)
+            val focus = intArrayOf(android.R.attr.state_enabled, android.R.attr.state_focused)
+            assertEquals(ContextCompat.getColor(root.context, R.color.quicknote_green_action),
+                colours.getColorForState(focus, colours.defaultColor))
+        }
+        assertTrue(back.right <= delete.left)
+        for (action in listOf(camera as TextView, gallery as TextView, retryAddress, openMaps)) {
+            assertTrue(action.layout.lineCount > 0)
+            for (line in 0 until action.layout.lineCount) {
+                assertEquals(0, action.layout.getEllipsisCount(line))
+            }
+        }
 
         val save = root.findViewById<View>(R.id.buttonGuardar)
         val saveBounds = Rect(0, 0, save.width, save.height)
@@ -677,21 +713,137 @@ class NoteEditorLayoutTest {
         val mapPosition = IntArray(2).also(openMaps::getLocationInWindow)
         assertTrue(mapPosition[1] >= scrollPosition[1])
         assertTrue(mapPosition[1] + openMaps.height <= scrollPosition[1] + vertical.height)
+        if (fontScale > 1f) {
+            val stateLabel = strip.getChildAt(0).findViewById<TextView>(R.id.attachmentItemState)
+            assertEquals(stateLabel.length(), stateLabel.layout.getLineEnd(stateLabel.lineCount - 1))
+            assertTrue(stateLabel.height >= stateLabel.layout.height)
+        }
         horizontal.scrollTo(strip.width, 0)
         assertTrue(horizontal.scrollX > 0)
-        vertical.scrollTo(0, vertical.getChildAt(0).height)
-        val retry = strip.getChildAt(9).findViewById<View>(R.id.attachmentItemRetry)
+        val retry = strip.getChildAt(9).findViewById<TextView>(R.id.attachmentItemRetry)
+        val retryBounds = Rect(0, 0, retry.width, retry.height)
+        vertical.offsetDescendantRectToMyCoords(retry, retryBounds)
+        vertical.scrollTo(0, retryBounds.top)
+        assertTrue(retry.width >= dp(48) && retry.height >= dp(48))
+        assertEquals(root.context.getString(R.string.attachment_retry), retry.text)
+        assertEquals(0, retry.layout.getEllipsisCount(retry.layout.lineCount - 1))
         val retryPosition = IntArray(2).also(retry::getLocationInWindow)
         val viewportPosition = IntArray(2).also(vertical::getLocationInWindow)
         val top = retryPosition[1] - viewportPosition[1]
         assertTrue("Retry starts at $top for ${widthDp}x$heightDp with IME $keyboardDp", top >= 0)
-        assertTrue("Retry ends at ${top + retry.height} in a viewport of ${vertical.height}",
+        assertTrue("Retry is ${retry.height}px tall at $top in a ${vertical.height}px viewport",
             top + retry.height <= vertical.height)
     }
 
-    private fun inflater(): LayoutInflater {
+
+    @Test
+    fun editorExposesWritingHintsHeadingsAndKeyboardFocus() = withLocationEditor { scenario, _ ->
+        scenario.onActivity { activity ->
+            assertFalse(activity.findViewById<EditText>(R.id.editTextTitulo).hasFocus())
+            assertFalse(activity.findViewById<EditText>(R.id.editTextConteudo).hasFocus())
+            for ((id, hint) in listOf(
+                R.id.editTextTitulo to R.string.note_title_hint,
+                R.id.editTextConteudo to R.string.note_content_hint
+            )) {
+                val field = activity.findViewById<EditText>(id)
+                val node = AccessibilityNodeInfoCompat.wrap(field.createAccessibilityNodeInfo())
+                assertEquals(activity.getString(hint), node.hintText?.toString())
+                assertTrue(node.isEditable)
+                assertTrue(field.requestFocus())
+                assertTrue(field.background.current is android.graphics.drawable.LayerDrawable)
+                field.setText("Editable draft")
+                val filled = AccessibilityNodeInfoCompat.wrap(field.createAccessibilityNodeInfo())
+                assertEquals(activity.getString(hint), filled.hintText?.toString())
+                assertEquals("Editable draft", filled.text.toString())
+            }
+            for (id in listOf(R.id.textViewEditorTitulo, R.id.locationHeading, R.id.attachmentsHeading)) {
+                assertTrue(ViewCompat.isAccessibilityHeading(activity.findViewById(id)))
+            }
+        }
+    }
+
+    @Test
+    fun longTitleWrapsWithoutChangingItsInputTypeOrLosingSelection() = withLocationEditor { scenario, _ ->
+        val title = "A long title for a field notebook from Lisbon to Łódź. ".repeat(5).trim()
+        scenario.onActivity { activity ->
+            activity.findViewById<EditText>(R.id.editTextTitulo).apply {
+                setText(title)
+                requestFocus()
+                setSelection(5, 12)
+            }
+        }
+        InstrumentationRegistry.getInstrumentation().waitForIdleSync()
+        scenario.onActivity { activity ->
+            val field = activity.findViewById<EditText>(R.id.editTextTitulo)
+            assertTrue(field.lineCount > 1)
+            assertEquals(0, field.inputType and InputType.TYPE_TEXT_FLAG_MULTI_LINE)
+        }
+        scenario.recreate()
+        scenario.onActivity { activity ->
+            val field = activity.findViewById<EditText>(R.id.editTextTitulo)
+            assertEquals(title, field.text.toString())
+            assertEquals(5, field.selectionStart)
+            assertEquals(12, field.selectionEnd)
+        }
+    }
+
+    @Test
+    fun supportingSectionsReflowAtTwoHundredPercentFontScale() = onMain {
+        verifyViewport(320, 740, 0, fontScale = 2f)
+        verifyViewport(320, 740, 300, fontScale = 2f)
+        verifyViewport(720, 340, 170, fontScale = 2f)
+    }
+
+    @Test
+    fun realKeyboardLeavesSaveClickableInPortraitAndLandscape() = withLocationEditor { scenario, _ ->
+        for ((request, orientation) in listOf(
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT to Configuration.ORIENTATION_PORTRAIT,
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE to Configuration.ORIENTATION_LANDSCAPE
+        )) {
+            scenario.onActivity { it.requestedOrientation = request }
+            awaitEditorWindow(scenario) {
+                it.resources.configuration.orientation == orientation &&
+                    it.findViewById<View>(R.id.main).isLaidOut
+            }
+            scenario.onActivity { activity ->
+                val field = activity.findViewById<EditText>(R.id.editTextConteudo)
+                assertTrue(field.requestFocus())
+                WindowCompat.getInsetsController(activity.window, field).show(WindowInsetsCompat.Type.ime())
+            }
+            awaitEditorWindow(scenario) { activity ->
+                ViewCompat.getRootWindowInsets(activity.findViewById(R.id.main))
+                    ?.isVisible(WindowInsetsCompat.Type.ime()) == true
+            }
+            onView(withId(R.id.buttonGuardar)).check(matches(isCompletelyDisplayed())).perform(click())
+            scenario.onActivity { activity ->
+                assertEquals(activity.getString(R.string.note_title_required),
+                    activity.findViewById<EditText>(R.id.editTextTitulo).error?.toString())
+                activity.findViewById<EditText>(R.id.editTextTitulo).error = null
+                WindowCompat.getInsetsController(activity.window, activity.window.decorView)
+                    .hide(WindowInsetsCompat.Type.ime())
+            }
+        }
+    }
+
+    private fun awaitEditorWindow(
+        scenario: ActivityScenario<NoteEditActivity>,
+        condition: (NoteEditActivity) -> Boolean
+    ) {
+        val deadline = SystemClock.uptimeMillis() + 10_000
+        while (SystemClock.uptimeMillis() < deadline) {
+            var ready = false
+            scenario.onActivity { ready = condition(it) }
+            if (ready) return
+            SystemClock.sleep(50)
+        }
+        error("Editor window did not reach the requested configuration")
+    }
+
+    private fun inflater(fontScale: Float = 1f): LayoutInflater {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
-        return LayoutInflater.from(ContextThemeWrapper(context, R.style.Theme_QuickNote))
+        val configuration = Configuration(context.resources.configuration).apply { this.fontScale = fontScale }
+        val scaledContext = context.createConfigurationContext(configuration)
+        return LayoutInflater.from(ContextThemeWrapper(scaledContext, R.style.Theme_QuickNote))
     }
 
     private fun onMain(block: () -> Unit) {

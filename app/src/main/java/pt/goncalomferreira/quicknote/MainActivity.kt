@@ -1,28 +1,21 @@
 package pt.goncalomferreira.quicknote
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.View
-import android.widget.EditText
-import android.widget.PopupMenu
-import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.view.ViewCompat
-import androidx.core.view.WindowInsetsCompat
+import androidx.appcompat.view.ContextThemeWrapper
+import androidx.appcompat.widget.PopupMenu
 import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.launch
-import pt.goncalomferreira.quicknote.adapter.NoteAdapter
 import pt.goncalomferreira.quicknote.auth.SessionManager
 import pt.goncalomferreira.quicknote.data.AppDatabase
 import pt.goncalomferreira.quicknote.data.NoteDao
-import pt.goncalomferreira.quicknote.model.Note
 import pt.goncalomferreira.quicknote.model.NoteLocationChange
 import pt.goncalomferreira.quicknote.network.ApiClient
 import pt.goncalomferreira.quicknote.network.ApiNoteMapper
@@ -32,14 +25,9 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var sessionManager: SessionManager
     private lateinit var noteDao: NoteDao
-    private lateinit var textViewSemNotas: TextView
-    private lateinit var recyclerViewNotas: RecyclerView
-    private lateinit var editTextSearch: EditText
-    private lateinit var noteAdapter: NoteAdapter
+    private lateinit var dashboard: NotesDashboard
     private lateinit var buttonProfile: MaterialButton
 
-    private var allNotes: List<Note> = emptyList()
-    private var currentSearchQuery: String = ""
     private var isRefreshingNotes = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -53,57 +41,23 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.BLACK) { false }
+        )
         setContentView(R.layout.activity_main)
 
-        // Ajusta o conteúdo da Activity às barras do sistema preservando as margens da aplicação.
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { v, insets ->
-            val systemBars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            val density = resources.displayMetrics.density
-            val basePaddingHorizontal = (20 * density).toInt()
-            val basePaddingVertical = (16 * density).toInt()
-
-            v.setPadding(
-                systemBars.left + basePaddingHorizontal,
-                systemBars.top + basePaddingVertical,
-                systemBars.right + basePaddingHorizontal,
-                systemBars.bottom + basePaddingVertical
-            )
-
-            insets
-        }
-
-        textViewSemNotas = findViewById(R.id.textViewSemNotas)
-        recyclerViewNotas = findViewById(R.id.recyclerViewNotas)
-        editTextSearch = findViewById(R.id.editTextSearch)
-
-        // Botão de Perfil no cabeçalho
         buttonProfile = findViewById(R.id.buttonProfile)
-        updateProfileButton()
+        buttonProfile.setOnClickListener { showProfileMenu() }
 
-        buttonProfile.setOnClickListener {
-            showProfileMenu()
-        }
-
-        // Configuração do filtro de pesquisa local
-        editTextSearch.addTextChangedListener(object : TextWatcher {
-            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                currentSearchQuery = s?.toString()?.trim() ?: ""
-                applyFilter()
-            }
-            override fun afterTextChanged(s: Editable?) {}
-        })
-
-        // Configura a lista que apresenta as notas guardadas.
-        noteAdapter = NoteAdapter { note ->
+        dashboard = NotesDashboard(findViewById(R.id.main)) { note ->
             val intent = Intent(this, NoteEditActivity::class.java).apply {
                 putExtra("NOTE_ID", note.id)
             }
             startActivity(intent)
         }
-        recyclerViewNotas.layoutManager = LinearLayoutManager(this)
-        recyclerViewNotas.adapter = noteAdapter
+
+        updateProfileButton()
 
         // Obtém o DAO através da instância única da base de dados Room.
         noteDao = AppDatabase
@@ -128,16 +82,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateProfileButton() {
-        val displayName = sessionManager.getUserDisplayName()
-        buttonProfile.text = if (!displayName.isNullOrBlank()) {
-            displayName
-        } else {
-            getString(R.string.account_title)
-        }
+        dashboard.showProfileName(sessionManager.getUserDisplayName())
     }
 
     private fun showProfileMenu() {
-        val popup = PopupMenu(this, buttonProfile)
+        val theme = ContextThemeWrapper(this, R.style.ThemeOverlay_QuickNote_Editorial_Popup)
+        val popup = PopupMenu(theme, buttonProfile, android.view.Gravity.END)
         popup.menuInflater.inflate(R.menu.menu_profile, popup.menu)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {
@@ -227,25 +177,18 @@ class MainActivity : AppCompatActivity() {
                             sessionManager.saveUserEmail(fetchedEmail)
                             ownerEmail = fetchedEmail
                         } else {
+                            dashboard.showLoadFailure()
                             return@launch
                         }
                     } else if (userResponse.code() == 401 || userResponse.code() == 403) {
                         redirectToLogin()
                         return@launch
                     } else {
-                        Toast.makeText(
-                            this@MainActivity,
-                            getString(R.string.error_fetch_notes),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        reportNotesLoadFailure(R.string.error_fetch_notes)
                         return@launch
                     }
                 } catch (_: Exception) {
-                    Toast.makeText(
-                        this@MainActivity,
-                        getString(R.string.error_connection_showing_cache),
-                        Toast.LENGTH_SHORT
-                    ).show()
+                    reportNotesLoadFailure(R.string.error_connection_showing_cache)
                     return@launch
                 }
             }
@@ -260,37 +203,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private suspend fun updateUIWithLocalCache(ownerEmail: String) {
-        allNotes = noteDao.getByOwnerEmail(ownerEmail)
-        applyFilter()
-    }
-
-    private fun applyFilter() {
-        if (allNotes.isEmpty()) {
-            recyclerViewNotas.visibility = View.GONE
-            textViewSemNotas.visibility = View.VISIBLE
-            textViewSemNotas.text = getString(R.string.empty_notes_message)
-            return
-        }
-
-        val filteredList = if (currentSearchQuery.isBlank()) {
-            allNotes
-        } else {
-            allNotes.filter { note ->
-                note.title.contains(currentSearchQuery, ignoreCase = true) ||
-                        note.content.contains(currentSearchQuery, ignoreCase = true)
-            }
-        }
-
-        if (filteredList.isEmpty()) {
-            recyclerViewNotas.visibility = View.GONE
-            textViewSemNotas.visibility = View.VISIBLE
-            textViewSemNotas.text = getString(R.string.no_notes_found)
-        } else {
-            textViewSemNotas.visibility = View.GONE
-            recyclerViewNotas.visibility = View.VISIBLE
-            noteAdapter.submitList(filteredList)
-        }
+    private suspend fun updateUIWithLocalCache(
+        ownerEmail: String,
+        collectionConfirmed: Boolean = false
+    ) {
+        dashboard.showNotes(noteDao.getByOwnerEmail(ownerEmail), collectionConfirmed)
     }
 
     private suspend fun syncNotesFromApi(authHeader: String, ownerEmail: String) {
@@ -312,33 +229,31 @@ class MainActivity : AppCompatActivity() {
                 noteDao.replaceCacheForOwner(ownerEmail, convertedNotes, preserveLocationFor)
                 if (sessionManager.getUserEmail() == ownerEmail &&
                     sessionManager.getAuthorizationHeader() == authHeader
-                ) updateUIWithLocalCache(ownerEmail)
+                ) updateUIWithLocalCache(ownerEmail, collectionConfirmed = true)
             } else {
                 when (response.code()) {
                     401, 403 -> redirectToLogin()
                     else -> {
-                        Toast.makeText(
-                            this@MainActivity,
-                            getString(R.string.error_fetch_notes),
-                            Toast.LENGTH_SHORT
-                        ).show()
+                        reportNotesLoadFailure(R.string.error_fetch_notes)
                     }
                 }
             }
         } catch (_: IOException) {
-            Toast.makeText(
-                this@MainActivity,
-                getString(R.string.error_connection_showing_cache),
-                Toast.LENGTH_SHORT
-            ).show()
+            if (sessionManager.getUserEmail() == ownerEmail &&
+                sessionManager.getAuthorizationHeader() == authHeader
+            ) reportNotesLoadFailure(R.string.error_connection_showing_cache)
         } catch (_: Exception) {
-            Toast.makeText(
-                this@MainActivity,
-                getString(R.string.error_fetch_notes),
-                Toast.LENGTH_SHORT
-            ).show()
+            if (sessionManager.getUserEmail() == ownerEmail &&
+                sessionManager.getAuthorizationHeader() == authHeader
+            ) reportNotesLoadFailure(R.string.error_fetch_notes)
         } finally {
             isRefreshingNotes = false
+        }
+    }
+
+    private fun reportNotesLoadFailure(message: Int) {
+        if (dashboard.showLoadFailure()) {
+            Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
         }
     }
 

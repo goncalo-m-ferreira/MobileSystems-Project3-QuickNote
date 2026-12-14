@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <solid android:color="@color/quicknote_surface" />
+    <stroke android:width="@dimen/editorial_divider_height" android:color="@color/quicknote_border" />
+    <corners android:radius="@dimen/editorial_button_radius" />
+    <padding android:top="@dimen/editorial_space_4" android:bottom="@dimen/editorial_space_4" />
+</shape>

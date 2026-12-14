@@ -7,164 +7,197 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/quicknote_background"
-    android:paddingHorizontal="20dp"
-    android:paddingVertical="16dp"
+    android:focusableInTouchMode="true"
+    android:paddingStart="@dimen/editorial_screen_margin"
+    android:paddingEnd="@dimen/editorial_screen_margin"
+    android:paddingTop="@dimen/editorial_space_8"
+    android:paddingBottom="@dimen/editorial_space_4"
     tools:context=".MainActivity">
 
-    <!-- Header Row: Title & Profile Button -->
-    <TextView
-        android:id="@+id/textViewTitulo"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginEnd="8dp"
-        android:text="@string/main_title"
-        android:textColor="@color/quicknote_text_primary"
-        android:textSize="28sp"
-        android:textStyle="bold"
-        app:layout_constraintEnd_toStartOf="@id/buttonProfile"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
-
-    <com.google.android.material.button.MaterialButton
-        android:id="@+id/buttonProfile"
-        style="@style/Widget.Material3.Button.TextButton"
-        android:layout_width="wrap_content"
-        android:layout_height="48dp"
-        android:maxWidth="120dp"
-        android:minWidth="48dp"
-        android:background="@drawable/bg_profile_button"
-        android:contentDescription="@string/open_account_desc"
-        android:minHeight="48dp"
-        android:paddingHorizontal="12dp"
-        android:paddingVertical="0dp"
-        android:text="@string/account_title"
-        android:textColor="@color/quicknote_green_action"
-        android:textSize="14sp"
-        android:maxLines="1"
-        android:ellipsize="end"
-        app:icon="@drawable/ic_profile"
-        app:iconGravity="textEnd"
-        app:iconPadding="8dp"
-        app:iconSize="20dp"
-        app:iconTint="@color/quicknote_green_action"
-        app:layout_constraintBottom_toBottomOf="@id/textViewTitulo"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintTop_toTopOf="@id/textViewTitulo" />
-
-    <!-- Search Bar -->
-    <EditText
-        android:id="@+id/editTextSearch"
-        android:layout_width="0dp"
-        android:layout_height="52dp"
-        android:layout_marginTop="16dp"
-        android:background="@drawable/bg_search_input"
-        android:drawableStart="@drawable/ic_search"
-        android:drawablePadding="12dp"
-        android:drawableTint="@color/quicknote_text_secondary"
-        android:hint="@string/search_hint"
-        android:imeOptions="actionSearch"
-        android:importantForAutofill="no"
-        android:inputType="text"
-        android:paddingHorizontal="16dp"
-        android:singleLine="true"
-        android:textColor="@color/quicknote_text_primary"
-        android:textColorHint="@color/quicknote_text_secondary"
-        android:textSize="15sp"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/textViewTitulo"
-        app:layout_constraintWidth_max="480dp" />
-
-    <!-- RecyclerView of Notes -->
-    <androidx.recyclerview.widget.RecyclerView
-        android:id="@+id/recyclerViewNotas"
+    <androidx.constraintlayout.widget.ConstraintLayout
+        android:id="@+id/dashboardColumn"
         android:layout_width="0dp"
         android:layout_height="0dp"
-        android:layout_marginTop="16dp"
-        android:clipToPadding="false"
-        android:paddingBottom="12dp"
-        android:visibility="gone"
-        app:layout_constraintBottom_toTopOf="@id/layoutBottomBar"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/editTextSearch"
-        tools:listitem="@layout/item_note" />
-
-    <!-- Empty State -->
-    <TextView
-        android:id="@+id/textViewSemNotas"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginHorizontal="32dp"
-        android:gravity="center"
-        android:text="@string/empty_notes_message"
-        android:textColor="@color/quicknote_text_secondary"
-        android:textSize="16sp"
-        app:layout_constraintBottom_toTopOf="@id/layoutBottomBar"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toBottomOf="@id/editTextSearch" />
-
-    <!-- Bottom Action Bar: Left (Sobre + Terminar Sessao) | Right (+ Nova Nota) -->
-    <androidx.constraintlayout.widget.ConstraintLayout
-        android:id="@+id/layoutBottomBar"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="8dp"
+        app:layout_constraintWidth_max="640dp"
+        app:layout_constraintTop_toTopOf="parent"
         app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
+        app:layout_constraintStart_toStartOf="parent"
+        app:layout_constraintEnd_toEndOf="parent">
 
-        <LinearLayout
-            android:id="@+id/layoutSecondaryActions"
+        <androidx.appcompat.widget.AppCompatImageView
+            android:id="@+id/dashboardBrandMark"
+            android:layout_width="@dimen/editorial_icon_size"
+            android:layout_height="@dimen/editorial_icon_size"
+            android:importantForAccessibility="no"
+            app:srcCompat="@drawable/ic_quicknote_document"
+            app:layout_constraintBottom_toBottomOf="@id/dashboardWordmark"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toTopOf="@id/dashboardWordmark" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/dashboardWordmark"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            app:layout_constraintBottom_toBottomOf="parent"
-            app:layout_constraintEnd_toStartOf="@id/buttonNovaNota"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent">
-
-            <com.google.android.material.button.MaterialButton
-                android:id="@+id/buttonSobre"
-                style="@style/Widget.Material3.Button.TextButton"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:minWidth="48dp"
-                android:minHeight="48dp"
-                android:paddingHorizontal="8dp"
-                android:paddingVertical="8dp"
-                android:text="@string/about_button"
-                android:textColor="@color/quicknote_text_secondary"
-                android:textSize="13sp"
-                app:icon="@drawable/ic_info"
-                app:iconPadding="4dp"
-                app:iconSize="18dp"
-                app:iconTint="@color/quicknote_text_secondary" />
-
-        </LinearLayout>
+            android:layout_marginEnd="@dimen/editorial_space_8"
+            android:gravity="center_vertical"
+            android:minHeight="@dimen/editorial_touch_target"
+            android:text="@string/app_name"
+            android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardWordmark"
+            android:textColor="@color/quicknote_green_action"
+            android:layout_marginStart="@dimen/editorial_space_8"
+            app:layout_constraintEnd_toStartOf="@id/buttonProfile"
+            app:layout_constraintStart_toEndOf="@id/dashboardBrandMark"
+            app:layout_constraintTop_toTopOf="parent" />
 
         <com.google.android.material.button.MaterialButton
-            android:id="@+id/buttonNovaNota"
+            android:id="@+id/buttonProfile"
+            style="@style/Widget.QuickNote.Editorial.DashboardTextButton"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minWidth="48dp"
-            android:minHeight="52dp"
-            android:paddingHorizontal="20dp"
-            android:paddingVertical="10dp"
-            android:text="@string/new_note_button"
-            android:textColor="@color/white"
-            android:textSize="14sp"
-            android:textStyle="bold"
-            app:backgroundTint="@color/quicknote_green_action"
-            app:cornerRadius="26dp"
-            app:elevation="3dp"
-            app:icon="@drawable/ic_add"
-            app:iconTint="@color/white"
-            app:layout_constraintBottom_toBottomOf="parent"
+            android:contentDescription="@string/open_account_desc"
+            android:ellipsize="end"
+            android:maxWidth="120dp"
+            android:singleLine="true"
+            app:icon="@drawable/ic_editorial_user"
+            app:iconGravity="textStart"
+            app:iconPadding="@dimen/editorial_space_4"
+            app:layout_constraintBottom_toBottomOf="@id/dashboardWordmark"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
 
-    </androidx.constraintlayout.widget.ConstraintLayout>
+        <View
+            android:id="@+id/dashboardBrandRule"
+            android:layout_width="0dp"
+            android:layout_height="@dimen/editorial_divider_height"
+            android:layout_marginTop="@dimen/editorial_space_8"
+            android:background="@color/quicknote_green_action"
+            android:importantForAccessibility="no"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/dashboardWordmark" />
 
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/textViewTitulo"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/editorial_space_16"
+            android:text="@string/main_title"
+            android:textAppearance="@style/TextAppearance.QuickNote.Editorial.ScreenTitle"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/dashboardBrandRule" />
+
+        <com.google.android.material.textfield.TextInputLayout
+            android:id="@+id/dashboardSearch"
+            style="@style/Widget.QuickNote.Editorial.Input"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/editorial_space_8"
+            android:hint="@string/search_hint"
+            app:cursorColor="@color/quicknote_green_action"
+            app:endIconMode="custom"
+            app:endIconDrawable="@drawable/ic_editorial_x"
+            app:endIconMinSize="@dimen/editorial_touch_target"
+            app:endIconContentDescription="@string/dashboard_clear_search"
+            app:endIconTint="@color/editorial_secondary_content"
+            app:hintTextAppearance="@style/TextAppearance.QuickNote.Editorial.Metadata"
+            app:startIconDrawable="@drawable/ic_editorial_search"
+            app:startIconTint="@color/editorial_control_outline"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/textViewTitulo">
+
+            <com.google.android.material.textfield.TextInputEditText
+                android:id="@+id/editTextSearch"
+                style="@style/Widget.QuickNote.Editorial.InputText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:imeOptions="actionSearch|flagNoExtractUi"
+                android:importantForAutofill="no"
+                android:inputType="text"
+                android:paddingTop="@dimen/editorial_space_12"
+                android:paddingBottom="@dimen/editorial_space_12"
+                android:singleLine="true"
+                android:textCursorDrawable="@drawable/editor_writing_cursor" />
+        </com.google.android.material.textfield.TextInputLayout>
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/recyclerViewNotas"
+            android:layout_width="0dp"
+            android:layout_height="0dp"
+            android:layout_marginTop="@dimen/editorial_space_12"
+            android:visibility="gone"
+            app:layout_constraintBottom_toTopOf="@id/dashboardActionRule"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/dashboardSearch"
+            tools:listitem="@layout/item_note"
+            tools:visibility="visible" />
+
+        <androidx.appcompat.widget.AppCompatTextView
+            android:id="@+id/textViewSemNotas"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/editorial_space_16"
+            android:accessibilityLiveRegion="polite"
+            android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body"
+            android:textColor="@color/quicknote_text_secondary"
+            android:visibility="gone"
+            app:layout_constrainedHeight="true"
+            app:layout_constraintBottom_toTopOf="@id/dashboardActionRule"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent"
+            app:layout_constraintTop_toBottomOf="@id/dashboardSearch"
+            app:layout_constraintVertical_bias="0" />
+
+        <View
+            android:id="@+id/dashboardActionRule"
+            android:layout_width="0dp"
+            android:layout_height="@dimen/editorial_divider_height"
+            android:background="@drawable/editorial_divider"
+            android:importantForAccessibility="no"
+            app:layout_constraintBottom_toTopOf="@id/layoutBottomBar"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent" />
+
+        <androidx.constraintlayout.widget.ConstraintLayout
+            android:id="@+id/layoutBottomBar"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:paddingTop="@dimen/editorial_space_4"
+            app:layout_constraintBottom_toBottomOf="parent"
+            app:layout_constraintEnd_toEndOf="parent"
+            app:layout_constraintStart_toStartOf="parent">
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/buttonSobre"
+                style="@style/Widget.QuickNote.Editorial.DashboardTextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/about_button"
+                app:icon="@drawable/ic_editorial_info"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintStart_toStartOf="parent"
+                app:layout_constraintTop_toTopOf="parent" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/buttonNovaNota"
+                style="@style/Widget.QuickNote.Editorial.PrimaryButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="@dimen/editorial_space_8"
+                android:maxLines="2"
+                android:paddingStart="@dimen/editorial_space_12"
+                android:paddingEnd="@dimen/editorial_space_12"
+                android:text="@string/new_note_button"
+                app:icon="@drawable/ic_editorial_plus"
+                app:iconGravity="textStart"
+                app:layout_constrainedWidth="true"
+                app:layout_constraintBottom_toBottomOf="parent"
+                app:layout_constraintEnd_toEndOf="parent"
+                app:layout_constraintHorizontal_bias="1"
+                app:layout_constraintStart_toEndOf="@id/buttonSobre"
+                app:layout_constraintTop_toTopOf="parent" />
+        </androidx.constraintlayout.widget.ConstraintLayout>
+    </androidx.constraintlayout.widget.ConstraintLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

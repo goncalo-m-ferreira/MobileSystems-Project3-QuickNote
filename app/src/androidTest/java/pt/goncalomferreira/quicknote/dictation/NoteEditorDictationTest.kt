@@ -9,7 +9,6 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.view.View
 import android.widget.EditText
-import android.widget.TextView
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
@@ -26,6 +25,7 @@ import androidx.test.espresso.matcher.ViewMatchers.withId
 import androidx.test.espresso.matcher.ViewMatchers.withText
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.button.MaterialButton
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -144,6 +144,8 @@ class NoteEditorDictationTest {
                 val attempt = attempts.last()
                 assertFalse(microphone.isEnabled)
                 assertFalse(selector.isEnabled)
+                assertTrue(microphone.isSelected)
+                assertEquals(it.getString(R.string.listening), microphone.contentDescription)
                 microphone.performClick()
                 selector.performClick()
                 assertEquals(language.ordinal + 1, attempts.size)
@@ -155,6 +157,8 @@ class NoteEditorDictationTest {
                 attempt.result(null)
                 assertEquals(1, attempt.destroys)
                 assertTrue(selector.isEnabled)
+                assertFalse(microphone.isSelected)
+                assertEquals(it.getString(R.string.note_dictate), microphone.contentDescription)
             }
         }
     }
@@ -367,8 +371,10 @@ class NoteEditorDictationTest {
     }
 
     private fun assertSelector(activity: NoteEditActivity, code: String, description: String) {
-        val selector = activity.findViewById<TextView>(R.id.buttonDictationLanguage)
-        assertEquals("$code ▾", selector.text.toString())
+        val selector = activity.findViewById<MaterialButton>(R.id.buttonDictationLanguage)
+        assertEquals(code, selector.text.toString())
+        assertTrue(selector.icon != null)
+        assertEquals(MaterialButton.ICON_GRAVITY_TEXT_END, selector.iconGravity)
         assertEquals(activity.getString(R.string.dictation_language_description, description),
             selector.contentDescription.toString())
     }

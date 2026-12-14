@@ -12,155 +12,161 @@
     <androidx.constraintlayout.widget.ConstraintLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingHorizontal="24dp"
-        android:paddingVertical="20dp">
+        android:focusableInTouchMode="true"
+        android:padding="@dimen/editorial_screen_margin">
 
-        <!-- Header: App Name -->
-        <TextView
-            android:id="@+id/textViewRegisterAppName"
+        <LinearLayout
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:text="@string/app_name"
-            android:textColor="@color/quicknote_text_primary"
-            android:textSize="32sp"
-            android:textStyle="bold"
+            android:orientation="vertical"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toTopOf="parent" />
+            app:layout_constraintTop_toTopOf="parent"
+            app:layout_constraintWidth_max="480dp">
 
-        <!-- Register Section Title -->
-        <TextView
-            android:id="@+id/textViewRegisterTitle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="28dp"
-            android:text="@string/register_title"
-            android:textColor="@color/quicknote_text_primary"
-            android:textSize="22sp"
-            android:textStyle="bold"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/textViewRegisterAppName"
-            app:layout_constraintWidth_max="480dp" />
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewRegisterAppName"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:drawablePadding="@dimen/editorial_space_8"
+                android:gravity="center_vertical"
+                android:text="@string/app_name"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.DashboardWordmark"
+                android:textColor="@color/quicknote_green_action"
+                app:drawableStartCompat="@drawable/ic_quicknote_document" />
 
-        <!-- Subtitle -->
-        <TextView
-            android:id="@+id/textViewRegisterSubtitle"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="4dp"
-            android:text="@string/register_subtitle"
-            android:textColor="@color/quicknote_text_secondary"
-            android:textSize="14sp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/textViewRegisterTitle"
-            app:layout_constraintWidth_max="480dp" />
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="@dimen/editorial_divider_height"
+                android:layout_marginTop="@dimen/editorial_space_8"
+                android:background="@color/quicknote_green_action"
+                android:importantForAccessibility="no" />
 
-        <!-- Input Email -->
-        <EditText
-            android:id="@+id/editTextRegisterEmail"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="20dp"
-            android:minHeight="52dp"
-            android:background="@drawable/bg_auth_input"
-            android:hint="@string/email_hint"
-            android:importantForAutofill="no"
-            android:inputType="textEmailAddress"
-            android:maxLines="1"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="12dp"
-            android:textColor="@color/quicknote_text_primary"
-            android:textColorHint="@color/quicknote_text_secondary"
-            android:textSize="15sp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/textViewRegisterSubtitle"
-            app:layout_constraintWidth_max="480dp" />
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewRegisterTitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_24"
+                android:text="@string/register_title"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.ScreenTitle" />
 
-        <!-- Input Password -->
-        <EditText
-            android:id="@+id/editTextRegisterPassword"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="52dp"
-            android:background="@drawable/bg_auth_input"
-            android:hint="@string/password_hint"
-            android:importantForAutofill="no"
-            android:inputType="textPassword"
-            android:maxLines="1"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="12dp"
-            android:textColor="@color/quicknote_text_primary"
-            android:textColorHint="@color/quicknote_text_secondary"
-            android:textSize="15sp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/editTextRegisterEmail"
-            app:layout_constraintWidth_max="480dp" />
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/textViewRegisterSubtitle"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_4"
+                android:text="@string/register_subtitle"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Secondary" />
 
-        <!-- Input Confirm Password -->
-        <EditText
-            android:id="@+id/editTextRegisterConfirmPassword"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp"
-            android:minHeight="52dp"
-            android:background="@drawable/bg_auth_input"
-            android:hint="@string/confirm_password_hint"
-            android:importantForAutofill="no"
-            android:inputType="textPassword"
-            android:maxLines="1"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="12dp"
-            android:textColor="@color/quicknote_text_primary"
-            android:textColorHint="@color/quicknote_text_secondary"
-            android:textSize="15sp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/editTextRegisterPassword"
-            app:layout_constraintWidth_max="480dp" />
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/editTextRegisterEmailLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_20"
+                android:labelFor="@+id/editTextRegisterEmail"
+                android:text="@string/email_hint"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Action" />
 
-        <!-- Register Button -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/buttonRegister"
-            android:layout_width="0dp"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:minHeight="52dp"
-            android:text="@string/register_title"
-            android:textColor="@color/white"
-            android:textSize="16sp"
-            android:textStyle="bold"
-            app:backgroundTint="@color/quicknote_green_action"
-            app:cornerRadius="16dp"
-            app:elevation="2dp"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/editTextRegisterConfirmPassword"
-            app:layout_constraintWidth_max="480dp" />
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.QuickNote.Editorial.Input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_4"
+                app:cursorColor="@color/quicknote_green_action"
+                app:hintEnabled="false">
 
-        <!-- Navigation back to Login -->
-        <com.google.android.material.button.MaterialButton
-            android:id="@+id/buttonBackToLogin"
-            style="@style/Widget.Material3.Button.TextButton"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="24dp"
-            android:minWidth="48dp"
-            android:minHeight="48dp"
-            android:paddingHorizontal="16dp"
-            android:paddingVertical="8dp"
-            android:text="@string/already_have_account"
-            android:textColor="@color/quicknote_green_action"
-            android:textSize="15sp"
-            android:textStyle="bold"
-            app:layout_constraintEnd_toEndOf="parent"
-            app:layout_constraintStart_toStartOf="parent"
-            app:layout_constraintTop_toBottomOf="@id/buttonRegister" />
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@id/editTextRegisterEmail"
+                    style="@style/Widget.QuickNote.Editorial.InputText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:imeOptions="actionNext"
+                    android:importantForAutofill="no"
+                    android:inputType="textEmailAddress"
+                    android:nextFocusForward="@+id/editTextRegisterPassword"
+                    android:nextFocusDown="@id/editTextRegisterPassword"
+                    android:singleLine="true"
+                    android:textCursorDrawable="@drawable/editor_writing_cursor" />
+            </com.google.android.material.textfield.TextInputLayout>
 
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/editTextRegisterPasswordLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_12"
+                android:labelFor="@+id/editTextRegisterPassword"
+                android:text="@string/password_hint"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Action" />
+
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.QuickNote.Editorial.Input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_4"
+                app:cursorColor="@color/quicknote_green_action"
+                app:hintEnabled="false">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@id/editTextRegisterPassword"
+                    style="@style/Widget.QuickNote.Editorial.InputText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:imeOptions="actionNext"
+                    android:importantForAutofill="no"
+                    android:inputType="textPassword"
+                    android:nextFocusForward="@+id/editTextRegisterConfirmPassword"
+                    android:nextFocusDown="@id/editTextRegisterConfirmPassword"
+                    android:singleLine="true"
+                    android:textCursorDrawable="@drawable/editor_writing_cursor" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <androidx.appcompat.widget.AppCompatTextView
+                android:id="@+id/editTextRegisterConfirmPasswordLabel"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_12"
+                android:labelFor="@+id/editTextRegisterConfirmPassword"
+                android:text="@string/confirm_password_hint"
+                android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Action" />
+
+            <com.google.android.material.textfield.TextInputLayout
+                style="@style/Widget.QuickNote.Editorial.Input"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_4"
+                app:cursorColor="@color/quicknote_green_action"
+                app:hintEnabled="false">
+
+                <com.google.android.material.textfield.TextInputEditText
+                    android:id="@id/editTextRegisterConfirmPassword"
+                    style="@style/Widget.QuickNote.Editorial.InputText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:imeOptions="actionDone"
+                    android:importantForAutofill="no"
+                    android:inputType="textPassword"
+                    android:singleLine="true"
+                    android:textCursorDrawable="@drawable/editor_writing_cursor" />
+            </com.google.android.material.textfield.TextInputLayout>
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/buttonRegister"
+                style="@style/Widget.QuickNote.Editorial.PrimaryButton"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_24"
+                android:singleLine="false"
+                android:text="@string/register_title" />
+
+            <com.google.android.material.button.MaterialButton
+                android:id="@+id/buttonBackToLogin"
+                style="@style/Widget.QuickNote.Editorial.DashboardTextButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="@dimen/editorial_space_8"
+                android:singleLine="false"
+                android:text="@string/already_have_account" />
+
+        </LinearLayout>
     </androidx.constraintlayout.widget.ConstraintLayout>
-
 </ScrollView>

@@ -17,22 +17,22 @@
 
     <androidx.appcompat.widget.AppCompatImageButton
         android:id="@+id/photoViewerClose"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:layout_width="@dimen/editorial_touch_target"
+        android:layout_height="@dimen/editorial_touch_target"
+        android:background="@drawable/editorial_viewer_control"
         android:contentDescription="@string/photo_viewer_close"
         android:padding="12dp"
-        android:src="@drawable/ic_photo_viewer_close"
+        app:srcCompat="@drawable/ic_editorial_x"
         app:tint="@color/white"
         app:layout_constraintStart_toStartOf="parent"
         app:layout_constraintTop_toTopOf="parent" />
 
-    <TextView
+    <androidx.appcompat.widget.AppCompatTextView
         android:id="@+id/photoViewerCounter"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:textColor="@color/white"
-        android:textSize="16sp"
+        android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body"
         app:layout_constraintBottom_toBottomOf="@id/photoViewerClose"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"
@@ -40,12 +40,12 @@
 
     <androidx.appcompat.widget.AppCompatImageButton
         android:id="@+id/photoViewerPrevious"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:layout_width="@dimen/editorial_touch_target"
+        android:layout_height="@dimen/editorial_touch_target"
+        android:background="@drawable/editorial_viewer_control"
         android:contentDescription="@string/photo_viewer_previous"
         android:padding="12dp"
-        android:src="@drawable/ic_arrow_back"
+        app:srcCompat="@drawable/ic_editorial_arrow_left"
         app:tint="@color/white"
         app:layout_constraintBottom_toBottomOf="@id/photoViewerPager"
         app:layout_constraintStart_toStartOf="parent"
@@ -53,12 +53,12 @@
 
     <androidx.appcompat.widget.AppCompatImageButton
         android:id="@+id/photoViewerNext"
-        android:layout_width="48dp"
-        android:layout_height="48dp"
-        android:background="?android:attr/selectableItemBackgroundBorderless"
+        android:layout_width="@dimen/editorial_touch_target"
+        android:layout_height="@dimen/editorial_touch_target"
+        android:background="@drawable/editorial_viewer_control"
         android:contentDescription="@string/photo_viewer_next"
         android:padding="12dp"
-        android:src="@drawable/ic_arrow_back"
+        app:srcCompat="@drawable/ic_editorial_arrow_left"
         app:tint="@color/white"
         android:rotation="180"
         app:layout_constraintBottom_toBottomOf="@id/photoViewerPager"
@@ -89,21 +89,21 @@
         app:layout_constraintStart_toEndOf="@id/photoViewerPrevious"
         app:layout_constraintTop_toTopOf="@id/photoViewerPager">
 
-        <TextView
+        <androidx.appcompat.widget.AppCompatTextView
             android:id="@+id/photoViewerErrorText"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:accessibilityLiveRegion="polite"
             android:gravity="center"
+            android:textAppearance="@style/TextAppearance.QuickNote.Editorial.Body"
             android:textColor="@color/white" />
 
-        <Button
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/photoViewerRetry"
+            style="@style/Widget.QuickNote.Editorial.ViewerRetry"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:background="?android:attr/selectableItemBackground"
-            android:text="@string/photo_viewer_retry"
-            android:textColor="@color/white" />
+            android:layout_marginTop="@dimen/editorial_space_12"
+            android:text="@string/photo_viewer_retry" />
     </LinearLayout>
 </androidx.constraintlayout.widget.ConstraintLayout>

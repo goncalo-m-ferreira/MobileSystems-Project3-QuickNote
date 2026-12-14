@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="48dp"
+    android:height="48dp"
+    android:viewportWidth="48"
+    android:viewportHeight="48">
+    <path
+        android:fillColor="@color/quicknote_green_action"
+        android:pathData="M24,2A22,22 0,1 1,24 46A22,22 0,1 1,24 2Z" />
+    <group
+        android:scaleX="1.5"
+        android:scaleY="1.5"
+        android:translateX="6"
+        android:translateY="6">
+        <path
+            android:fillColor="@color/quicknote_green"
+            android:pathData="M13,3L19,9H13Z" />
+        <path
+            android:pathData="M6,3H13L19,9V20A1,1 0,0 1,18 21H6A1,1 0,0 1,5 20V4A1,1 0,0 1,6 3ZM13,3V9H19M8.5,13H15.5M8.5,16.5H13"
+            android:strokeColor="@color/quicknote_background"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="1.5" />
+    </group>
+</vector>
