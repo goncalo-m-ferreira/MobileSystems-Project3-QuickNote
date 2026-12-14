@@ -43,6 +43,7 @@ import androidx.lifecycle.createSavedStateHandle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.CreationExtras
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -103,7 +104,7 @@ class NoteEditActivity : AppCompatActivity() {
     private lateinit var editTextTitulo: EditText
     private lateinit var buttonGuardar: Button
     private lateinit var buttonEliminar: Button
-    private lateinit var buttonDitado: Button
+    private lateinit var buttonDitado: MaterialButton
     private lateinit var buttonDictationLanguage: Button
     private lateinit var buttonCamera: Button
     private lateinit var buttonGallery: Button
@@ -128,7 +129,7 @@ class NoteEditActivity : AppCompatActivity() {
         val localId: String? = null,
         val file: File? = null,
         val marked: Boolean = false,
-        val uncertain: Boolean = false
+        val uploadProblem: AttachmentProblemKind? = null
     )
 
     private data class ThumbnailRequest(
@@ -237,14 +238,23 @@ class NoteEditActivity : AppCompatActivity() {
         dictationPreferences = DictationPreferences(context)
         microphoneRequestInFlight = savedInstanceState?.getBoolean(MICROPHONE_REQUEST_IN_FLIGHT) ?: false
         textInitialized = savedInstanceState?.getBoolean("textInitialized") ?: false
-        enableEdgeToEdge(statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT))
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.BLACK)
+        )
         setContentView(R.layout.activity_note_edit)
-        ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.main)) { view, insets ->
+        val document = findViewById<View>(R.id.main)
+        if (savedInstanceState == null) document.requestFocus()
+        ViewCompat.setOnApplyWindowInsetsListener(document) { view, insets ->
             applyNoteEditorInsets(view, insets)
             insets
         }
 
-        editTextTitulo = findViewById(R.id.editTextTitulo)
+        editTextTitulo = findViewById<EditText>(R.id.editTextTitulo).apply {
+            // Wrap visually while retaining the title's single-line input contract with the IME.
+            maxLines = Int.MAX_VALUE
+            setHorizontallyScrolling(false)
+        }
         editTextConteudo = findViewById(R.id.editTextConteudo)
         buttonGuardar = findViewById(R.id.buttonGuardar)
         buttonEliminar = findViewById(R.id.buttonEliminar)
@@ -264,7 +274,9 @@ class NoteEditActivity : AppCompatActivity() {
         buttonCamera.setOnClickListener { launchCamera() }
         buttonGallery.setOnClickListener { launchGallery() }
         buttonGuardar.setOnClickListener { saveNote() }
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.textViewEditorTitulo), true)
         ViewCompat.setAccessibilityHeading(findViewById(R.id.locationHeading), true)
+        ViewCompat.setAccessibilityHeading(findViewById(R.id.attachmentsHeading), true)
         findViewById<View>(R.id.locationRequest).setOnClickListener {
             if (editor.canRequestLocation()) {
                 cancelDictation()
@@ -500,7 +512,7 @@ class NoteEditActivity : AppCompatActivity() {
             AttachmentRow("remote:${it.id}:${it.createdAt}:${it.mimeType}", remoteId = it.id, marked = it.id in photos.pendingDeletions)
         } + photos.pendingUploads.map {
             AttachmentRow("local:${it.localId}", localId = it.localId, file = it.file,
-                uncertain = it.problem?.kind == AttachmentProblemKind.UNCERTAIN_UPLOAD)
+                uploadProblem = it.problem?.kind)
         }
         renderRows(rows, enabled, photos.effectiveCount < 10)
         val status = mutableListOf<String>()
@@ -685,6 +697,7 @@ class NoteEditActivity : AppCompatActivity() {
                 val item = layoutInflater.inflate(R.layout.item_note_attachment, attachmentStrip, false)
                 val image = item.findViewById<ImageView>(R.id.attachmentThumbnail)
                 val caption = item.findViewById<TextView>(R.id.attachmentThumbnailStatus)
+                image.clipToOutline = true
                 image.tag = row.key
                 image.alpha = if (row.marked) 0.45f else 1f
                 val viewerSource = when {
@@ -701,6 +714,17 @@ class NoteEditActivity : AppCompatActivity() {
                         else -> R.string.attachment_photo_description
                     }, index + 1
                 )
+                item.findViewById<TextView>(R.id.attachmentItemState).apply {
+                    val stateLabel = when {
+                        row.marked -> R.string.attachment_state_removed
+                        row.uploadProblem == AttachmentProblemKind.UNCERTAIN_UPLOAD -> R.string.attachment_state_unconfirmed
+                        row.uploadProblem != null -> R.string.attachment_state_failed
+                        row.localId != null -> R.string.attachment_state_pending
+                        else -> null
+                    }
+                    isVisible = stateLabel != null
+                    stateLabel?.let(::setText)
+                }
                 item.findViewById<Button>(R.id.attachmentItemAction).apply {
                     setText(if (row.marked) R.string.attachment_undo else R.string.attachment_remove)
                     contentDescription = getString(
@@ -717,8 +741,8 @@ class NoteEditActivity : AppCompatActivity() {
                     }
                 }
                 item.findViewById<Button>(R.id.attachmentItemRetry).apply {
-                    isVisible = row.uncertain
-                    if (row.uncertain) setOnClickListener { confirmUploadRetry(checkNotNull(row.localId)) }
+                    isVisible = row.uploadProblem == AttachmentProblemKind.UNCERTAIN_UPLOAD
+                    if (isVisible) setOnClickListener { confirmUploadRetry(checkNotNull(row.localId)) }
                 }
                 attachmentStrip.addView(item)
                 ThumbnailRequest(row, image, caption)
@@ -736,7 +760,7 @@ class NoteEditActivity : AppCompatActivity() {
         val row = request.row
         val initialOwner = sessionManager.getUserEmail()
         if (initialOwner != ownerEmail) return
-        val dimension = (104 * resources.displayMetrics.density).toInt().coerceIn(104, 416)
+        val dimension = resources.getDimensionPixelSize(R.dimen.editor_thumbnail_width).coerceIn(120, 480)
         val bitmap = thumbnails.get(row.key) ?: try {
             if (row.file != null) {
                 withContext(Dispatchers.IO) { decodeAttachment(row.file, dimension) }
@@ -755,6 +779,7 @@ class NoteEditActivity : AppCompatActivity() {
         ) return
         if (bitmap == null) {
             request.status.setText(R.string.attachment_thumbnail_error)
+            request.status.isVisible = true
             if (row.remoteId != null && !thumbnailRefreshNeeded) {
                 thumbnailRefreshNeeded = true
                 render(editor.state.value, editor.attachments.state.value)
@@ -890,6 +915,12 @@ class NoteEditActivity : AppCompatActivity() {
         val enabled = canUseDictation() && !dictationInProgress()
         buttonDitado.isEnabled = enabled
         buttonDictationLanguage.isEnabled = enabled
+        val listening = recognition != null
+        if (buttonDitado.isSelected != listening) {
+            buttonDitado.isSelected = listening
+            buttonDitado.setIconResource(if (listening) R.drawable.editor_mic_listening else R.drawable.ic_editorial_mic)
+            buttonDitado.contentDescription = getString(if (listening) R.string.listening else R.string.note_dictate)
+        }
     }
 
     private fun hasMicrophonePermission(): Boolean =
@@ -1089,8 +1120,10 @@ internal fun applyNoteEditorInsets(view: View, insets: WindowInsetsCompat) {
     val safeArea = insets.getInsets(
         WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime()
     )
-    val density = view.resources.displayMetrics.density
-    val horizontal = (20 * density).toInt()
-    val vertical = ((if (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0) 8 else 16) * density).toInt()
+    val horizontal = view.resources.getDimensionPixelSize(R.dimen.editorial_screen_margin)
+    val vertical = view.resources.getDimensionPixelSize(
+        if (insets.getInsets(WindowInsetsCompat.Type.ime()).bottom > 0) R.dimen.editorial_space_4
+        else R.dimen.editorial_space_16
+    )
     view.setPadding(safeArea.left + horizontal, safeArea.top + vertical, safeArea.right + horizontal, safeArea.bottom + vertical)
 }

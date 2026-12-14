@@ -181,3 +181,52 @@ The review covered the focused search and its clear icon, the compact 720dp land
 The dashboard suite exercises both measured layouts and real IME interaction in a test window. The two added tests cover clearing search with focus retained and refresh failure with and without cached notes. Manual TalkBack traversal and testing on API 24–25 remain outside this verification.
 
 The requested Gradle command completed on the isolated API 35 `QuickNote_Task5_1_API_35` emulator at `emulator-5582`. The debug build succeeded, the JVM unit test task reported `NO-SOURCE`, and the instrumented XML recorded 158 tests with zero failures, errors or skips. All 156 previous cases remain, with assertions updated for the intended presentation changes and two new cases added.
+
+## Task 3 · Note editor and attachments
+
+The editor opens on a Paper canvas with 20dp safe margins and a column up to 640dp wide. The New note or Edit note heading sits between 48dp navigation and delete targets above a thin Forest rule. Lucide arrow-left and trash-2 replace the old filled glyphs. Forest indicates navigation and Error indicates deletion. Both actions use the editorial ripple and a focus-only outline. The header scrolls with the document to preserve writing space in short windows.
+
+The title uses 26sp IBM Plex Sans SemiBold. The body uses 16sp IBM Plex Sans Regular with extra space between lines. Hints identify the fields. A Forest cursor and underline mark the focused field. Opening a note leaves focus on the document until the user chooses a field. Long titles wrap within the page while keeping the original single-line IME flags. The body retains multiline input and grows from a 48dp minimum. Existing IDs and compatible view types preserve view restoration, selection, cursor position, validation and draft handling.
+
+Location and Attachments follow the document in that order. The map-pin and a divider mark Location. An available address leads the section, with coordinates and accuracy below in supporting type. The privacy notice, provider feedback, pending Save, cancellation, retry, maps, removal and undo remain part of the existing state presentation. Attachments uses equally sized Camera and Gallery controls, end-aligned counts and a horizontally scrollable strip of 120 × 88dp previews. Text identifies pending upload, removal, unconfirmed upload and failure. Preview availability, ordering, recovery actions and the ten-photo limit still follow the existing attachment model. The same thumbnail targets open the immersive viewer.
+
+The bottom bar has a thin Border rule, a Lucide microphone, a PT, EN or PL label with a Lucide chevron and the 6dp Forest primary Save note button. The active microphone uses a dot and a Listening accessibility label. The bar accounts for system bars, cutouts and the IME. The extra vertical margin is 4dp with the IME shown, giving wrapped attachment actions room to scroll into view in short landscape windows. Buttons and supporting labels can wrap without reducing target sizes or text size.
+
+### Visual review
+
+The captures use the real NoteEditActivity and existing test seams on the disposable API 35 emulator. A synthetic local session and generated fixtures allowed the Activity to follow its normal entry points offline. Portrait captures use the 1080 × 2400 default display at 420dpi. The large-type capture uses 840 × 1890 at the same density. The unchanged baseline APK was built from `937494d`. Copies of the initial baseline captures are also retained in the `baseline` folder.
+
+Baseline and redesigned images use the same file names in `C:/Users/gomim/QuickNote-Reviews/editor-937494d-5584/baseline-verified` and `C:/Users/gomim/QuickNote-Reviews/editor-937494d-5584/verified-redesign`.
+
+| State | PNG filename | Capture method |
+| --- | --- | --- |
+| New empty note | `01-new-empty.png` | Real editor opened as a new note. |
+| Existing note | `02-existing-note.png` | Real editor opened on a synthetic, local-only Room row. |
+| Resolved location | `03-resolved-location.png` | Real editor with a synthetic fix and a fake resolver returning a long address. |
+| Coordinates with unavailable address | `04-address-unavailable.png` | Real editor with the same synthetic fix and a fake resolver returning no address. |
+| Multiple attachments | `05-multiple-photos.png` | Real editor with three generated PNGs staged through the attachment model. |
+| Failed preview | `06-preview-failure.png` | Real editor with an additional staged PNG header whose thumbnail cannot be decoded. |
+| Active dictation | `07-active-dictation.png` | Real editor during a fake recognition attempt that sends no result or error. |
+| Software keyboard | `08-keyboard-visible.png` | Real editor with the emulator’s software keyboard shown in the body field. |
+| Landscape | `09-landscape.png` | Real editor rotated to landscape with the synthetic draft and attachments retained. |
+| Narrow portrait, 200% font scale | `10-narrow-200-percent.png` | Real editor at a 320dp viewport and 200% font scale with a long title and body. |
+
+At 200% in a 320dp portrait window, the title and body wrap fully and Save remains visible. The 640dp column avoids long lines in landscape. The resolved address leads the Location section, and the coordinate-only state keeps its retry and maps actions visible. The unavailable-preview and listening states have visible cues alongside their accessibility labels. The keyboard capture shows the writing focus and Save above the keyboard.
+
+### Regression
+
+Four `NoteEditorLayoutTest` cases cover field hints and heading semantics, writing focus, title reflow and selection after recreation, 200% support-section layout, and tapping Save with a real keyboard in portrait and landscape. Existing layout coverage now checks header targets, action wrapping, camera and gallery parity and readable attachment text. The viewer recreation case also checks the staged attachment’s visible pending label.
+
+- The dictation selector formerly embedded a triangle in its label. The test now checks the same PT, EN or PL code, an end icon and the original full-language accessibility description. The active-recognition test also checks the Listening cue and its reset.
+- The viewport case still checks the exact effective bottom inset and editorial padding, with 4dp of extra space in the keyboard state. The original safe area comes from the same combination of system bars, cutouts and IME. The retry check scrolls directly to the target and still requires the whole control to fit.
+- The first regression isolated a short landscape viewport in which the large-type Retry upload action could not fully fit with the IME shown. The reduced IME margin resolved the measured case. A focused rerun passed both the 200% layout matrix and the live keyboard Save case.
+
+Manual TalkBack traversal, API 24–25 rendering and physical-device camera, location and dictation are outside this run. The review uses fake location and dictation providers and synthetic attachments, including a failed preview. Upload and removal recovery are exercised in the instrumented regression.
+
+### Verification result
+
+On 14 December 2026, Android Studio’s Gradle runner completed `:app:assembleDebug :app:testDebugUnitTest :app:connectedDebugAndroidTest --console=plain`. The run used the isolated `QuickNote_Task5_1_API_35` template on `emulator-5584` with temporary data, snapshots disabled and no active default network. The JVM unit test task reported `NO-SOURCE`.
+
+The connected XML in `app/build/outputs/androidTest-results/connected/debug/TEST-QuickNote_Task5_1_API_35(AVD) - 15-_app-.xml` records 162 tests in 220.423 seconds, with zero failures, errors or skips. This preserves the 158 baseline cases and adds four editor cases. The temporary capture fixture was removed before the final test build.
+
+The disposable emulator was shut down and its temporary data directory was removed. The review PNGs remain in the directories above.

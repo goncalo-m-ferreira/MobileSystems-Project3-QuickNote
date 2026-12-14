@@ -35,7 +35,7 @@
     <string name="speech_no_match">No speech was recognised.</string>
     <string name="speech_network_error">Speech recognition could not connect. Check your internet connection.</string>
     <string name="dictation_language_title">Dictation language</string>
-    <string name="dictation_language_short">%1$s ▾</string>
+    <string name="dictation_language_short">%1$s</string>
     <string name="dictation_language_description">Dictation language: %1$s</string>
     <string name="back_button_desc">Back</string>
 
@@ -145,6 +145,10 @@
     <string name="attachment_remove">Remove</string>
     <string name="attachment_undo">Undo</string>
     <string name="attachment_retry">Retry upload</string>
+    <string name="attachment_state_pending">Pending upload</string>
+    <string name="attachment_state_removed">Marked for removal</string>
+    <string name="attachment_state_unconfirmed">Upload unconfirmed</string>
+    <string name="attachment_state_failed">Upload failed</string>
     <string name="attachment_photo_description">Attachment %1$d</string>
     <string name="attachment_marked_description">Attachment %1$d, marked for removal</string>
     <string name="attachment_pending_description">Attachment %1$d, pending upload</string>

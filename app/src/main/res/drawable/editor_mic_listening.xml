@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@drawable/ic_editorial_mic" />
+    <item
+        android:width="@dimen/editorial_space_4"
+        android:height="@dimen/editorial_space_4"
+        android:gravity="top|end">
+        <shape android:shape="oval">
+            <solid android:color="@color/quicknote_green_action" />
+        </shape>
+    </item>
+</layer-list>
