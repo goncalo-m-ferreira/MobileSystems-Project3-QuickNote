@@ -59,9 +59,8 @@
     <string name="about_button">About</string>
 
     <!-- Authentication -->
-    <string name="login_title">Sign in</string>
+    <string name="login_title">Welcome back.</string>
     <string name="login_button">Sign in</string>
-    <string name="login_tagline">Simple notes. Always with you.</string>
     <string name="register_subtitle">Create an account to sync your notes.</string>
     <string name="email_hint">Email</string>
     <string name="password_hint">Password</string>

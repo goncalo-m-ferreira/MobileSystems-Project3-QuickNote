@@ -230,3 +230,7 @@ On 14 December 2026, Android Studio’s Gradle runner completed `:app:assembleDe
 The connected XML in `app/build/outputs/androidTest-results/connected/debug/TEST-QuickNote_Task5_1_API_35(AVD) - 15-_app-.xml` records 162 tests in 220.423 seconds, with zero failures, errors or skips. This preserves the 158 baseline cases and adds four editor cases. The temporary capture fixture was removed before the final test build.
 
 The disposable emulator was shut down and its temporary data directory was removed. The review PNGs remain in the directories above.
+
+## Task 4 · Authentication
+
+Login and registration reuse the dashboard document mark, 26sp Plex Sans wordmark and thin Forest rule. A single Paper column contains the heading, persistent labels associated with the 4dp outlined fields, a 6dp Forest submit button and understated account links. About remains available from Login. The column scrolls within the system bar, display cutout and keyboard insets, and actions can grow with the font size. Password masking and existing validation and loading behaviour are retained.
