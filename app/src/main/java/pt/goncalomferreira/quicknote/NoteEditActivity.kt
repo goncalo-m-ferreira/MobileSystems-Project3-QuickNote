@@ -44,6 +44,7 @@ import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.CreationExtras
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.snackbar.Snackbar
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -311,12 +312,12 @@ class NoteEditActivity : AppCompatActivity() {
         }
         buttonEliminar.setOnClickListener {
             cancelDictation()
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_QuickNote_Editorial_Dialog)
                 .setTitle(R.string.delete_note)
                 .setMessage(R.string.delete_note_confirmation)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.delete_note) { _, _ -> editor.deleteNote() }
-                .showWithEditorColours()
+                .showDestructiveDialog()
         }
 
         lifecycleScope.launch {
@@ -410,11 +411,11 @@ class NoteEditActivity : AppCompatActivity() {
         val result = editor.consumeGalleryImportResult() ?: return
         val message = result.feedback(resources)
         if (result.failures.isNotEmpty() || result.skippedForCapacity > 0 || result.skippedDuplicates > 0) {
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_QuickNote_Editorial_Dialog)
                 .setTitle(R.string.gallery_import_summary)
                 .setMessage(message)
                 .setPositiveButton(android.R.string.ok, null)
-                .showWithEditorColours()
+                .show()
         } else {
             Snackbar.make(findViewById(R.id.main), message, Snackbar.LENGTH_LONG)
                 .setAnchorView(R.id.layoutBottomBar)
@@ -793,12 +794,12 @@ class NoteEditActivity : AppCompatActivity() {
 
     private fun confirmUploadRetry(localId: String) {
         cancelDictation()
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_QuickNote_Editorial_Dialog)
             .setTitle(R.string.attachment_retry_title)
             .setMessage(R.string.attachment_retry_confirmation)
             .setNegativeButton(R.string.cancel, null)
             .setPositiveButton(R.string.attachment_retry) { _, _ -> editor.approveUploadRetry(localId) }
-            .showWithEditorColours()
+            .show()
     }
 
     private fun requestLeave(signIn: Boolean = false) {
@@ -819,20 +820,18 @@ class NoteEditActivity : AppCompatActivity() {
         if (!editor.hasUnsavedChanges(editTextTitulo.text.toString(), editTextConteudo.text.toString())) {
             leave()
         } else {
-            AlertDialog.Builder(this)
+            MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_QuickNote_Editorial_Dialog)
                 .setTitle(R.string.attachment_discard_title)
                 .setMessage(R.string.attachment_discard_confirmation)
                 .setNegativeButton(R.string.cancel, null)
                 .setPositiveButton(R.string.attachment_discard) { _, _ -> leave() }
-                .showWithEditorColours()
+                .showDestructiveDialog()
         }
     }
 
-    private fun AlertDialog.Builder.showWithEditorColours() {
-        val dialog = show()
-        val colour = ContextCompat.getColor(this@NoteEditActivity, R.color.quicknote_green_action)
-        dialog.getButton(AlertDialog.BUTTON_POSITIVE)?.setTextColor(colour)
-        dialog.getButton(AlertDialog.BUTTON_NEGATIVE)?.setTextColor(colour)
+    private fun MaterialAlertDialogBuilder.showDestructiveDialog() {
+        show().getButton(AlertDialog.BUTTON_POSITIVE)
+            .setTextColor(ContextCompat.getColor(context, R.color.quicknote_error))
     }
 
     private fun attachmentMessage(problem: AttachmentProblem, loadingList: Boolean): String = getString(when (problem.kind) {
@@ -876,7 +875,7 @@ class NoteEditActivity : AppCompatActivity() {
         if (!canUseDictation() || dictationInProgress()) return
         val languages = DictationLanguage.entries
         var selected = dictationPreferences.language
-        AlertDialog.Builder(this)
+        MaterialAlertDialogBuilder(this, R.style.ThemeOverlay_QuickNote_Editorial_Dialog)
             .setTitle(R.string.dictation_language_title)
             .setSingleChoiceItems(
                 languages.map { getString(it.displayNameRes) }.toTypedArray(),
@@ -889,7 +888,7 @@ class NoteEditActivity : AppCompatActivity() {
                     updateDictationLanguageLabel()
                 }
             }
-            .showWithEditorColours()
+            .show()
     }
 
     private fun updateDictationLanguageLabel() {

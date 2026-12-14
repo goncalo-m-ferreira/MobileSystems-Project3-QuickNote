@@ -93,6 +93,50 @@ class NotesDashboardTest {
     }
 
     @Test
+    fun profileNameUpdatesOnTheSameAccessibleAccountAction() = onMain {
+        val fixture = fixture()
+        val profile = fixture.root.findViewById<MaterialButton>(R.id.buttonProfile)
+        var opened = 0
+        profile.setOnClickListener { opened++ }
+
+        fixture.dashboard.showProfileName("Gonçalo")
+        fixture.layout(390, 800)
+        assertEquals("Gonçalo", profile.text.toString())
+        assertEquals(profile.context.getString(R.string.open_named_account_desc, "Gonçalo"), profile.contentDescription)
+        assertTrue(profile.performClick())
+        assertEquals(1, opened)
+
+        fixture.dashboard.showProfileName("Pedro")
+        fixture.layout(390, 800)
+        assertEquals("Pedro", profile.text.toString())
+        assertEquals(profile.context.getString(R.string.open_named_account_desc, "Pedro"), profile.contentDescription)
+
+        fixture.dashboard.showProfileName("  ")
+        fixture.layout(390, 800)
+        assertTrue(profile.text.isEmpty())
+        assertEquals(profile.context.getString(R.string.open_account_desc), profile.contentDescription)
+    }
+
+    @Test
+    fun longProfileNameFitsBesideSearchInCompactLandscapeAtLargeFontSize() = onMain {
+        val fixture = fixture(fontScale = 2f, landscape = true)
+        val profile = fixture.root.findViewById<MaterialButton>(R.id.buttonProfile)
+        val fullName = "Alexandria Montgomery"
+        fixture.dashboard.showProfileName(fullName)
+        fixture.layout(640, 320)
+
+        assertFalse(fixture.view(R.id.dashboardWordmark).isVisible)
+        assertTrue(fixture.view(R.id.dashboardSearch).right < profile.left)
+        assertTrue(profile.width >= fixture.dp(48))
+        assertTrue(profile.height >= fixture.dp(48))
+        assertTrue(profile.layout.getEllipsisCount(0) > 0)
+        assertEquals(
+            profile.context.getString(R.string.open_named_account_desc, fullName),
+            profile.contentDescription
+        )
+    }
+
+    @Test
     fun emptyCollectionRequiresConfirmationAndKeepsThePrimaryAction() = onMain {
         val fixture = fixture()
         fixture.search.setText("test")

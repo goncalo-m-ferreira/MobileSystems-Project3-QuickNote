@@ -12,11 +12,13 @@ import androidx.core.view.isVisible
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.textfield.TextInputLayout
 import pt.goncalomferreira.quicknote.adapter.NoteAdapter
 import pt.goncalomferreira.quicknote.model.Note
 
 internal class NotesDashboard(root: View, onNoteClick: (Note) -> Unit) {
+    private val profile = root.findViewById<MaterialButton>(R.id.buttonProfile)
     private val search = root.findViewById<EditText>(R.id.editTextSearch)
     private val searchField = root.findViewById<TextInputLayout>(R.id.dashboardSearch)
     private val empty = root.findViewById<TextView>(R.id.textViewSemNotas)
@@ -39,6 +41,16 @@ internal class NotesDashboard(root: View, onNoteClick: (Note) -> Unit) {
         render()
         applyInsets(root)
         adaptHeader(root.findViewById(R.id.dashboardColumn))
+    }
+
+    fun showProfileName(displayName: String?) {
+        val name = displayName?.trim().orEmpty()
+        profile.text = name
+        profile.contentDescription = if (name.isEmpty()) {
+            profile.resources.getString(R.string.open_account_desc)
+        } else {
+            profile.resources.getString(R.string.open_named_account_desc, name)
+        }
     }
 
     fun showNotes(notes: List<Note>, collectionConfirmed: Boolean = false) {

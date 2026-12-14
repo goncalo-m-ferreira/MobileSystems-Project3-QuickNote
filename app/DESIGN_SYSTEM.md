@@ -238,3 +238,7 @@ Login and registration reuse the dashboard document mark, 26sp Plex Sans wordmar
 ## Task 5 · Account and About
 
 Account uses a flat Paper profile section, a persistent display-name label and Forest Save action. Email appears as plain profile information. About pairs the document mark and wordmark with ruled sections for project credits, authors, technologies and references. Both screens use scrollable Plex Sans layouts, 48dp Lucide back buttons, accessible headings and dark system bar icons. Account includes the keyboard inset in its scroll viewport. Sign out remains in the dashboard profile menu.
+
+## Task 6 · Visual consistency
+
+The dashboard account button pairs the Lucide user icon with the session display name. Long names are shortened visually, while the accessibility label retains the full name. The compact header keeps search beside the account action. The profile popup and editor dialogs use Plex Sans and the editorial palette, with Error reserved for confirming deletion and discard. The photo viewer keeps its black canvas and white controls. The launcher adapts the folded document mark into Forest legacy and adaptive icons, including round and themed variants. About credits the bundled font and icons and lists the location and paging libraries.

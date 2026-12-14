@@ -1,12 +1,15 @@
 package pt.goncalomferreira.quicknote
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
 import android.view.View
-import android.widget.PopupMenu
 import android.widget.Toast
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.view.ContextThemeWrapper
+import androidx.appcompat.widget.PopupMenu
 import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import kotlinx.coroutines.launch
@@ -38,11 +41,13 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.auto(Color.TRANSPARENT, Color.BLACK) { false }
+        )
         setContentView(R.layout.activity_main)
 
         buttonProfile = findViewById(R.id.buttonProfile)
-        updateProfileButton()
         buttonProfile.setOnClickListener { showProfileMenu() }
 
         dashboard = NotesDashboard(findViewById(R.id.main)) { note ->
@@ -51,6 +56,8 @@ class MainActivity : AppCompatActivity() {
             }
             startActivity(intent)
         }
+
+        updateProfileButton()
 
         // Obtém o DAO através da instância única da base de dados Room.
         noteDao = AppDatabase
@@ -75,16 +82,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateProfileButton() {
-        val displayName = sessionManager.getUserDisplayName()
-        buttonProfile.contentDescription = if (!displayName.isNullOrBlank()) {
-            getString(R.string.open_named_account_desc, displayName)
-        } else {
-            getString(R.string.open_account_desc)
-        }
+        dashboard.showProfileName(sessionManager.getUserDisplayName())
     }
 
     private fun showProfileMenu() {
-        val popup = PopupMenu(this, buttonProfile)
+        val theme = ContextThemeWrapper(this, R.style.ThemeOverlay_QuickNote_Editorial_Popup)
+        val popup = PopupMenu(theme, buttonProfile, android.view.Gravity.END)
         popup.menuInflater.inflate(R.menu.menu_profile, popup.menu)
         popup.setOnMenuItemClickListener { item ->
             when (item.itemId) {

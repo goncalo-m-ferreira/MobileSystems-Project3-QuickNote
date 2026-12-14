@@ -202,7 +202,7 @@ internal class PhotoViewerContent(
     private fun setNavigation(button: View, available: Boolean, total: Int) {
         button.isVisible = total > 1
         button.isEnabled = available
-        button.alpha = if (available) 0.75f else 0.3f
+        button.alpha = if (available) 1f else 0.45f
     }
 
     private fun errorMessage(problem: PhotoViewerError): Int = when (problem) {

@@ -52,14 +52,15 @@
         <com.google.android.material.button.MaterialButton
             android:id="@+id/buttonProfile"
             style="@style/Widget.QuickNote.Editorial.DashboardTextButton"
-            android:layout_width="@dimen/editorial_touch_target"
-            android:layout_height="@dimen/editorial_touch_target"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
             android:contentDescription="@string/open_account_desc"
-            android:paddingStart="0dp"
-            android:paddingEnd="0dp"
+            android:ellipsize="end"
+            android:maxWidth="120dp"
+            android:singleLine="true"
             app:icon="@drawable/ic_editorial_user"
             app:iconGravity="textStart"
-            app:iconPadding="0dp"
+            app:iconPadding="@dimen/editorial_space_4"
             app:layout_constraintBottom_toBottomOf="@id/dashboardWordmark"
             app:layout_constraintEnd_toEndOf="parent"
             app:layout_constraintTop_toTopOf="parent" />
@@ -116,7 +117,8 @@
                 android:inputType="text"
                 android:paddingTop="@dimen/editorial_space_12"
                 android:paddingBottom="@dimen/editorial_space_12"
-                android:singleLine="true" />
+                android:singleLine="true"
+                android:textCursorDrawable="@drawable/editor_writing_cursor" />
         </com.google.android.material.textfield.TextInputLayout>
 
         <androidx.recyclerview.widget.RecyclerView

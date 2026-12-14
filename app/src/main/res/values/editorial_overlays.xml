@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="ThemeOverlay.QuickNote.Editorial.Popup" parent="">
+        <item name="popupMenuStyle">@style/Widget.QuickNote.Editorial.PopupMenu</item>
+        <item name="textAppearanceLargePopupMenu">@style/TextAppearance.QuickNote.Editorial.Body</item>
+        <item name="android:fontFamily">@font/editorial_plex_sans_regular</item>
+        <item name="colorControlHighlight">#262D6A4F</item>
+        <item name="dropdownListPreferredItemHeight">@dimen/editorial_touch_target</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.PopupMenu" parent="Widget.AppCompat.PopupMenu">
+        <item name="android:popupBackground">@drawable/editorial_popup_background</item>
+    </style>
+
+    <style name="ThemeOverlay.QuickNote.Editorial.Dialog" parent="ThemeOverlay.Material3.MaterialAlertDialog">
+        <item name="alertDialogStyle">@style/MaterialAlertDialog.QuickNote.Editorial</item>
+        <item name="materialAlertDialogTitleTextStyle">@style/MaterialAlertDialog.QuickNote.Editorial.Title</item>
+        <item name="materialAlertDialogBodyTextStyle">@style/MaterialAlertDialog.QuickNote.Editorial.Body</item>
+        <item name="buttonBarPositiveButtonStyle">@style/Widget.QuickNote.Editorial.DialogAction</item>
+        <item name="buttonBarNegativeButtonStyle">@style/Widget.QuickNote.Editorial.DialogAction</item>
+        <item name="android:fontFamily">@font/editorial_plex_sans_regular</item>
+        <item name="textAppearanceBody1">@style/TextAppearance.QuickNote.Editorial.Body</item>
+        <item name="textAppearanceBodyLarge">@style/TextAppearance.QuickNote.Editorial.Body</item>
+        <item name="colorPrimary">@color/quicknote_green_action</item>
+        <item name="colorSecondary">@color/quicknote_green_action</item>
+        <item name="colorControlActivated">@color/quicknote_green_action</item>
+        <item name="colorControlHighlight">#262D6A4F</item>
+    </style>
+
+    <style name="MaterialAlertDialog.QuickNote.Editorial" parent="MaterialAlertDialog.Material3">
+        <item name="backgroundTint">@color/quicknote_surface</item>
+        <item name="shapeAppearance">@style/ShapeAppearance.QuickNote.Editorial.Dialog</item>
+        <item name="shapeAppearanceOverlay">@null</item>
+    </style>
+
+    <style name="ShapeAppearance.QuickNote.Editorial.Dialog" parent="">
+        <item name="cornerFamily">rounded</item>
+        <item name="cornerSize">@dimen/editorial_space_12</item>
+    </style>
+
+    <style name="MaterialAlertDialog.QuickNote.Editorial.Title" parent="MaterialAlertDialog.Material3.Title.Text">
+        <item name="android:textAppearance">@style/TextAppearance.QuickNote.Editorial.EditorHeader</item>
+        <item name="android:textColor">@color/quicknote_text_primary</item>
+        <item name="android:singleLine">false</item>
+        <item name="android:ellipsize">none</item>
+    </style>
+
+    <style name="MaterialAlertDialog.QuickNote.Editorial.Body" parent="MaterialAlertDialog.Material3.Body.Text">
+        <item name="android:textAppearance">@style/TextAppearance.QuickNote.Editorial.Body</item>
+        <item name="android:textColor">@color/quicknote_text_primary</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.DialogAction" parent="Widget.QuickNote.Editorial.DashboardTextButton">
+        <item name="android:singleLine">false</item>
+    </style>
+
+    <style name="Widget.QuickNote.Editorial.ViewerRetry" parent="Widget.QuickNote.Editorial.DashboardTextButton">
+        <item name="android:textColor">@color/white</item>
+        <item name="android:singleLine">false</item>
+        <item name="strokeColor">@color/white</item>
+        <item name="strokeWidth">@dimen/editorial_divider_height</item>
+        <item name="rippleColor">#33FFFFFF</item>
+    </style>
+</resources>
